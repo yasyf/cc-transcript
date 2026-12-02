@@ -1,0 +1,17 @@
+{
+  "id": "bc-11111111-2222-3333-4444-555555555555",
+  "messages": [
+    {
+      "id": "msg-1",
+      "type": "user_message",
+      "text": "Summarize the test failures.",
+      "createdAt": "2026-12-02T12:00:00Z"
+    },
+    {
+      "id": "msg-2",
+      "type": "assistant_message",
+      "text": "All 12 tests passed on the latest commit.",
+      "createdAt": "2026-12-02T12:00:05Z"
+    }
+  ]
+}

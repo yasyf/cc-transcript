@@ -38,7 +38,9 @@ EXPORTS: dict[str, str] = {
             "ToolDigest",
             "ToolUseId",
             "canonical_json",
+            "is_valid_session_id",
             "tool_digest",
+            "validate_session_id",
         ),
         "cc_transcript.tools": (
             "TOOL_ALIASES",
@@ -204,6 +206,7 @@ EXPORTS: dict[str, str] = {
             "CodexUsage",
             "Lifecycle",
         ),
+        "cc_transcript.cursor": ("CursorTranscript",),
         "cc_transcript.activity": (
             "ActivityLift",
             "Edit",

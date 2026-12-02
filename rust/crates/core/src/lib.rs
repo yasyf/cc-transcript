@@ -14,6 +14,7 @@ pub mod context;
 #[cfg(feature = "sqlite")]
 pub mod corrections;
 pub mod cost;
+pub mod cursor;
 pub mod discovery;
 #[cfg(feature = "command")]
 pub mod facts;

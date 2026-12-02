@@ -386,7 +386,7 @@ fn survey(
             let line = &buffer[start..scanned + at];
             if !sniffed && !line.iter().all(u8::is_ascii_whitespace) {
                 sniffed = true;
-                if sniff_provider(line) == Provider::Codex {
+                if sniff_provider(line) != Provider::Claude {
                     return None;
                 }
             }
@@ -770,7 +770,7 @@ impl<'store> GrepReducer<'store> {
             let bytes = source.bytes(&line);
             if !stream.sniffed && !bytes.iter().all(u8::is_ascii_whitespace) {
                 stream.sniffed = true;
-                if sniff_provider(bytes) == Provider::Codex {
+                if sniff_provider(bytes) != Provider::Claude {
                     stream.builder = None;
                     return Ok(None);
                 }

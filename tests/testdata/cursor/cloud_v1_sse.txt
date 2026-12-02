@@ -1,0 +1,27 @@
+event: status
+id: ev-1
+data: {"status":"running","timestamp":"2026-12-02T13:00:00Z"}
+
+event: user
+id: ev-2
+data: {"text":"Write a canvas report and run checks.","timestamp":"2026-12-02T13:00:01Z"}
+
+event: thinking
+id: ev-3
+data: {"text":"Creating canvas and verifying tests.","timestamp":"2026-12-02T13:00:02Z"}
+
+event: tool_call
+id: ev-4
+data: {"call_id":"cloud_c1","name":"WriteCanvas","input":{"title":"Report","contents":"export default () => null"},"timestamp":"2026-12-02T13:00:03Z"}
+
+event: tool_result
+id: ev-5
+data: {"call_id":"cloud_c1","output":"https://cursor.com/canvas/s/c1","is_error":false,"timestamp":"2026-12-02T13:00:04Z"}
+
+event: assistant
+id: ev-6
+data: {"text":"Canvas published.","timestamp":"2026-12-02T13:00:05Z"}
+
+event: done
+id: ev-7
+data: [DONE]

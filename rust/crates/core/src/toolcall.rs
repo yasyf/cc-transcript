@@ -25,26 +25,32 @@ use crate::value::{field, field_str, normalized_owned};
 // lowered codex shell call. Multi-valued so one canonical tool expands to several names.
 fn tool_aliases(name: &str) -> &'static [&'static str] {
     match name {
-        "Bash" => &["Execute", "exec_command"],
-        // forward-only: a reverse entry would rekey apply_patch's parse dispatch (see below).
-        "Edit" => &["apply_patch"],
-        "Write" => &["Create"],
+        "Bash" => &["Execute", "exec_command", "Shell"],
+        // apply_patch is forward-only: a reverse entry would rekey apply_patch's parse dispatch.
+        "Edit" => &["apply_patch", "StrReplace"],
+        // Delete and WriteCanvas are forward-only: they carry different input schemas from Write.
+        "Write" => &["Create", "Delete", "WriteCanvas"],
+        "Read" => &["ReadCanvas"],
         "Agent" => &["Task"],
         "WebFetch" => &["FetchUrl"],
         "ExitPlanMode" => &["ExitSpecMode"],
+        "AskUserQuestion" => &["AskQuestion"],
         _ => &[],
     }
 }
 
 // Parity: tools.py TOOL_ALIASES_REVERSE (alias -> canonical name); `exec_command`
-// reverse-resolves to Bash so a lowered codex shell call drives the Bash dispatch arm.
+// and `Shell` reverse-resolve to Bash, `StrReplace` to Edit, and `AskQuestion` to
+// AskUserQuestion so their dispatch arms share the canonical parsers.
 fn tool_alias_reverse(name: &str) -> Option<&'static str> {
     match name {
-        "Execute" | "exec_command" => Some("Bash"),
+        "Execute" | "exec_command" | "Shell" => Some("Bash"),
+        "StrReplace" => Some("Edit"),
         "Create" => Some("Write"),
         "Task" => Some("Agent"),
         "FetchUrl" => Some("WebFetch"),
         "ExitSpecMode" => Some("ExitPlanMode"),
+        "AskQuestion" => Some("AskUserQuestion"),
         _ => None,
     }
 }
@@ -78,6 +84,7 @@ fn requires_object_input(canonical: &str) -> bool {
             | "TaskCreate"
             | "TaskUpdate"
             | "ExitPlanMode"
+            | "Delete"
     )
 }
 
@@ -942,7 +949,7 @@ fn bash_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
         name: name.to_string(),
         raw: raw.clone(),
         command,
-        timeout: opt(raw, "timeout"),
+        timeout: opt_keys(raw, &["timeout", "block_until_ms"]),
         description: opt(raw, "description"),
         run_in_background: opt(raw, "run_in_background"),
     }))
@@ -1202,7 +1209,7 @@ fn edit_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
     Ok(ToolCall::Edit(EditCall {
         name: name.to_string(),
         raw: raw.clone(),
-        file_path: req_str(raw, "file_path")?,
+        file_path: req_str_keys(raw, &["file_path", "path"])?,
         old: req_str(raw, "old_string")?,
         new: req_str(raw, "new_string")?,
         replace_all: get_or_false(raw, "replace_all"),
@@ -1227,8 +1234,8 @@ fn write_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
     Ok(ToolCall::Write(WriteCall {
         name: name.to_string(),
         raw: raw.clone(),
-        file_path: req_str(raw, "file_path")?,
-        content: req_str(raw, "content")?,
+        file_path: req_str_keys(raw, &["file_path", "path"])?,
+        content: req_str_keys(raw, &["content", "contents"])?,
     }))
 }
 
@@ -1236,9 +1243,18 @@ fn read_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
     Ok(ToolCall::Read(ReadCall {
         name: name.to_string(),
         raw: raw.clone(),
-        file_path: req_str(raw, "file_path")?,
+        file_path: req_str_keys(raw, &["file_path", "path"])?,
         offset: opt(raw, "offset"),
         limit: opt(raw, "limit"),
+    }))
+}
+
+fn delete_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
+    Ok(ToolCall::SpanEdit(SpanEditCall {
+        name: name.to_string(),
+        raw: raw.clone(),
+        file_path: req_str_keys(raw, &["path", "file_path"])?,
+        new: None,
     }))
 }
 
@@ -1269,8 +1285,8 @@ fn glob_from_raw(name: &str, raw: &Value) -> Result<ToolCall, ToolInputError> {
     Ok(ToolCall::Glob(GlobCall {
         name: name.to_string(),
         raw: raw.clone(),
-        pattern: req_str(raw, "pattern")?,
-        path: opt(raw, "path"),
+        pattern: req_str_keys(raw, &["pattern", "glob_pattern"])?,
+        path: opt_keys(raw, &["path", "target_directory"]),
     }))
 }
 
@@ -1394,6 +1410,7 @@ pub fn parse_tool_call_strict(name: &str, input: &Value) -> Result<ToolCall, Too
         "TaskCreate" => task_create_from_raw(name, input),
         "TaskUpdate" => task_update_from_raw(name, input),
         "ExitPlanMode" => exit_plan_mode_from_raw(name, input),
+        "Delete" => delete_from_raw(name, input),
         "exec" => code_mode_from_raw(name, input),
         "apply_patch" => apply_patch_from_raw(name, input),
         "update_plan" => update_plan_from_raw(name, input),
@@ -1761,8 +1778,14 @@ pub fn parse_tool_result(name: &str, payload: &Value) -> ToolResult {
 
 /// Parity: tools.py mcp_parts. The single owner of the MCP-name split.
 pub fn mcp_parts(name: &str) -> Option<(&str, &str)> {
-    name.strip_prefix("mcp__")
+    if let Some(parts) = name
+        .strip_prefix("mcp__")
         .and_then(|rest| rest.split_once("__"))
+    {
+        return Some(parts);
+    }
+    name.strip_prefix("MCP:")
+        .and_then(|rest| rest.split_once(':'))
 }
 
 /// Parity: tools.py expand_tool_names.
@@ -1950,7 +1973,12 @@ mod tests {
     #[test]
     fn exec_command_reverse_aliases_to_bash_and_expands() {
         let set = expand_tool_names("Bash");
-        assert!(set.contains("Bash") && set.contains("Execute") && set.contains("exec_command"));
+        assert!(
+            set.contains("Bash")
+                && set.contains("Execute")
+                && set.contains("exec_command")
+                && set.contains("Shell")
+        );
         assert!(tool_name_matches("exec_command", "Bash"));
         assert_eq!(
             expand_tool_names("Execute"),
@@ -1958,9 +1986,81 @@ mod tests {
                 "Bash".to_string(),
                 "Execute".to_string(),
                 "exec_command".to_string(),
+                "Shell".to_string(),
             ])
         );
         assert!(tool_name_matches("exec_command", "Execute"));
+    }
+
+    #[test]
+    fn cursor_tool_aliases_and_input_keys() {
+        assert!(tool_name_matches("Shell", "Bash"));
+        assert!(tool_name_matches("Bash", "Shell"));
+        assert!(tool_name_matches("StrReplace", "Edit|Write"));
+        assert!(tool_name_matches("Delete", "Edit|Write"));
+        assert!(tool_name_matches("WriteCanvas", "Write"));
+        assert!(tool_name_matches("ReadCanvas", "Read"));
+        assert!(tool_name_matches("AskQuestion", "AskUserQuestion"));
+
+        match parse_tool_call(
+            "Shell",
+            &obj(r#"{"command":"git status","block_until_ms":5000}"#),
+        ) {
+            ToolCall::Bash(c) => {
+                assert_eq!(c.name, "Shell");
+                assert_eq!(c.command, "git status");
+                assert_eq!(c.timeout, Some(obj("5000")));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        match parse_tool_call(
+            "StrReplace",
+            &obj(r#"{"path":"src/a.py","old_string":"old","new_string":"new"}"#),
+        ) {
+            ToolCall::Edit(c) => {
+                assert_eq!(c.name, "StrReplace");
+                assert_eq!(c.file_path, "src/a.py");
+                assert_eq!(c.old, "old");
+                assert_eq!(c.new, "new");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        match parse_tool_call("Write", &obj(r#"{"path":"src/b.py","contents":"hello"}"#)) {
+            ToolCall::Write(c) => {
+                assert_eq!(c.file_path, "src/b.py");
+                assert_eq!(c.content, "hello");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        match parse_tool_call("Read", &obj(r#"{"path":"src/b.py"}"#)) {
+            ToolCall::Read(c) => assert_eq!(c.file_path, "src/b.py"),
+            other => panic!("{other:?}"),
+        }
+
+        match parse_tool_call(
+            "Glob",
+            &obj(r#"{"glob_pattern":"*.rs","target_directory":"src"}"#),
+        ) {
+            ToolCall::Glob(c) => {
+                assert_eq!(c.pattern, "*.rs");
+                assert_eq!(c.path, Some(obj(r#""src""#)));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        match parse_tool_call("Delete", &obj(r#"{"path":"src/old.py"}"#)) {
+            ToolCall::SpanEdit(c) => {
+                assert_eq!(c.name, "Delete");
+                assert_eq!(c.file_path, "src/old.py");
+                assert_eq!(c.new, None);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        assert_eq!(mcp_parts("MCP:github:search"), Some(("github", "search")));
     }
 
     #[test]

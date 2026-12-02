@@ -471,6 +471,7 @@ impl TranscriptSnapshot {
                 .as_ref()
                 .map(|raw| (self.stamp.size, &raw[raw.len().saturating_sub(64)..])),
             Provider::Claude => Some((self.committed_bytes, self.fence.as_slice())),
+            Provider::CursorIde | Provider::CursorCloud => None,
         }
     }
 
@@ -8754,7 +8755,7 @@ impl NativeStore {
                 "source entry exceeds owner bound",
             ));
         }
-        if provider.unwrap_or_else(|| sniff_provider(line)) == Provider::Codex {
+        if provider.unwrap_or_else(|| sniff_provider(line)) != Provider::Claude {
             return Err(invalid("tail requires a Claude source"));
         }
         let mut entries = Vec::new();
@@ -9333,7 +9334,7 @@ impl NativeStore {
         if let Some(snapshot) = &load.result {
             let snapshot = Arc::clone(snapshot);
             drop(load);
-            if waiter.windowed && snapshot.provider == Provider::Codex {
+            if waiter.windowed && snapshot.provider != Provider::Claude {
                 self.lock_state().waiters.remove(token);
                 return Err(invalid("tail_bytes requires a Claude source"));
             }
@@ -10170,6 +10171,10 @@ impl NativeStore {
                     || load.provider == Some(Provider::Codex)
                         && (!self.agent_sources
                             || !load.pending[load.codex_pending..].contains(&b'\n'))
+                    || matches!(
+                        load.provider,
+                        Some(Provider::CursorIde | Provider::CursorCloud)
+                    )
                     || !load.pending.contains(&b'\n'))
             {
                 let stop = load.reuse_next.map_or(slot.stamp.size, |index| {
@@ -10256,6 +10261,49 @@ impl NativeStore {
                     }
                     self.lower_codex_source(slot, load, lowering_events, usage)?;
                 }
+            } else if matches!(
+                load.provider,
+                Some(Provider::CursorIde | Provider::CursorCloud)
+            ) {
+                if slot.stamp.identity.window_base > 0 {
+                    return Err(invalid("tail_bytes requires a Claude source"));
+                }
+                if !eof {
+                    return Ok(());
+                }
+                usage[15] += 1;
+                usage[16] += load.pending.len() as u64;
+                usage[2] += load.pending.len() as u64;
+                let session = crate::cursor::parse_cursor_bytes(&load.pending);
+                load.provider = Some(session.provider);
+                let entries = crate::cursor::lower(&session).entries;
+                if entries.len() > lowering_events {
+                    return Err(SnapshotError::new(
+                        Status::EntryLimit,
+                        "lowered provider entries exceed work bound",
+                    ));
+                }
+                usage[3] += entries.len() as u64;
+                load.chunks.clear();
+                load.fresh_chunk_bytes = 0;
+                load.activity = ActivityIndex::default();
+                load.activity_from_previous = false;
+                load.indexed = 0;
+                load.session_id = entries
+                    .iter()
+                    .find_map(|entry| entry.meta().map(|meta| meta.session_id.clone()));
+                if !entries.is_empty() {
+                    let chunk = Arc::new(EntryChunk::new(0, entries));
+                    load.fresh_chunk_bytes +=
+                        chunk.charge.owned_capacity_bytes + chunk.charge.opaque_dom_accounted_bytes;
+                    load.chunks.push(chunk);
+                }
+                load.count = load.chunks.iter().map(|chunk| chunk.entries.len()).sum();
+                load.committed = load.pending.len() as u64;
+                load.provisional = false;
+                load.fence.clear();
+                load.pending.clear();
+                load.decoded = true;
             } else {
                 let mut entries = Vec::new();
                 let mut arenas = Vec::new();

@@ -1,8 +1,15 @@
+use std::path::Path;
+
+use chrono::{DateTime, FixedOffset};
 use memchr::memchr_iter;
 use sonic_rs::Value;
 
 use crate::activity::{session_activity, ActivityOpts, SessionActivity};
 use crate::codex::{codex_session_activity, lower, parse_codex_bytes, CodexSession};
+use crate::cursor::{
+    cursor_session_activity, lower as lower_cursor, parse_cursor_bytes, parse_cursor_remote,
+    sniff_cursor_provider, CursorSession,
+};
 use crate::parse::{parse_bytes, ParseError};
 use crate::types::Entry;
 use crate::value::{field, field_str, normalize_last_wins};
@@ -21,6 +28,8 @@ const CODEX_TYPES: &[&str] = &[
 pub enum Provider {
     Claude,
     Codex,
+    CursorIde,
+    CursorCloud,
 }
 
 impl Provider {
@@ -28,8 +37,21 @@ impl Provider {
         match self {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
+            Provider::CursorIde => "cursor_ide",
+            Provider::CursorCloud => "cursor_cloud",
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub enum TranscriptSource<'a> {
+    Path(&'a Path),
+    Bytes(&'a [u8]),
+    Remote {
+        bc_id: String,
+        body: &'a [u8],
+        fetched_at: Option<DateTime<FixedOffset>>,
+    },
 }
 
 #[derive(Debug)]
@@ -37,25 +59,25 @@ pub struct ParsedTranscript {
     pub provider: Provider,
     pub entries: Vec<Entry>,
     pub codex: Option<CodexSession>,
+    pub cursor: Option<CursorSession>,
 }
 
 pub fn sniff_provider(bytes: &[u8]) -> Provider {
     let Some(line) = first_line(bytes) else {
         return Provider::Claude;
     };
-    match sonic_rs::from_slice::<Value>(line) {
-        Ok(mut value) => {
-            normalize_last_wins(&mut value);
-            let codex = field_str(&value, "type").is_some_and(|ty| CODEX_TYPES.contains(&ty))
-                && field(&value, "payload").is_some();
-            if codex {
-                Provider::Codex
-            } else {
-                Provider::Claude
-            }
+    if let Ok(mut value) = sonic_rs::from_slice::<Value>(line) {
+        normalize_last_wins(&mut value);
+        let codex = field_str(&value, "type").is_some_and(|ty| CODEX_TYPES.contains(&ty))
+            && field(&value, "payload").is_some();
+        if codex {
+            return Provider::Codex;
         }
-        Err(_) => Provider::Claude,
     }
+    if let Some(cursor_provider) = sniff_cursor_provider(bytes) {
+        return cursor_provider;
+    }
+    Provider::Claude
 }
 
 pub fn parse_transcript_bytes(bytes: &[u8]) -> Result<ParsedTranscript, ParseError> {
@@ -66,13 +88,53 @@ pub fn parse_transcript_bytes(bytes: &[u8]) -> Result<ParsedTranscript, ParseErr
                 provider: Provider::Codex,
                 entries: lower(&session).entries,
                 codex: Some(session),
+                cursor: None,
+            })
+        }
+        Provider::CursorIde | Provider::CursorCloud => {
+            let session = parse_cursor_bytes(bytes);
+            let provider = session.provider;
+            let entries = lower_cursor(&session).entries;
+            Ok(ParsedTranscript {
+                provider,
+                entries,
+                codex: None,
+                cursor: Some(session),
             })
         }
         Provider::Claude => Ok(ParsedTranscript {
             provider: Provider::Claude,
             entries: parse_bytes(bytes, |_| true)?,
             codex: None,
+            cursor: None,
         }),
+    }
+}
+
+pub fn parse_transcript_source(
+    source: TranscriptSource<'_>,
+) -> Result<ParsedTranscript, ParseError> {
+    match source {
+        TranscriptSource::Path(path) => {
+            let bytes = std::fs::read(path)
+                .map_err(|err| ParseError::Value(format!("{}: {err}", path.display())))?;
+            parse_transcript_bytes(&bytes)
+        }
+        TranscriptSource::Bytes(bytes) => parse_transcript_bytes(bytes),
+        TranscriptSource::Remote {
+            bc_id,
+            body,
+            fetched_at,
+        } => {
+            let session = parse_cursor_remote(&bc_id, body, fetched_at);
+            let entries = lower_cursor(&session).entries;
+            Ok(ParsedTranscript {
+                provider: Provider::CursorCloud,
+                entries,
+                codex: None,
+                cursor: Some(session),
+            })
+        }
     }
 }
 
@@ -82,6 +144,9 @@ pub fn transcript_session_activity(
 ) -> Result<SessionActivity, ParseError> {
     match sniff_provider(bytes) {
         Provider::Codex => Ok(codex_session_activity(&parse_codex_bytes(bytes), opts)),
+        Provider::CursorIde | Provider::CursorCloud => {
+            Ok(cursor_session_activity(&parse_cursor_bytes(bytes), opts))
+        }
         Provider::Claude => Ok(session_activity(&parse_bytes(bytes, |_| true)?, opts)),
     }
 }

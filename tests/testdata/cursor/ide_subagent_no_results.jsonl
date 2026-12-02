@@ -1,0 +1,4 @@
+{"role":"user","conversation_id":"sub-cursor-0001","is_subagent":true,"timestamp":"2026-12-02T10:05:00Z","message":{"content":[{"type":"text","text":"Search for unused imports."}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:05:02Z","message":{"content":[{"type":"tool_use","id":"call_glob_1","name":"Glob","input":{"glob_pattern":"**/*.py","target_directory":"src"}}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:05:04Z","message":{"content":[{"type":"tool_use","id":"call_read_2","name":"Read","input":{"path":"src/app.py"}}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:05:06Z","message":{"content":[{"type":"text","text":"No unused imports found."}]}}

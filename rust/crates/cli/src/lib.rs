@@ -53,7 +53,14 @@ pub fn install_sigint_handler() {
 
 const KIND_CHOICES: [&str; 6] = ["user", "assistant", "system", "mode", "other", "attachment"];
 const WHERE_CHOICES: [&str; 3] = ["text", "thinking", "tools"];
-const LIST_PROVIDER_CHOICES: [&str; 3] = ["claude", "codex", "all"];
+const LIST_PROVIDER_CHOICES: [&str; 6] = [
+    "claude",
+    "codex",
+    "cursor",
+    "cursor_ide",
+    "cursor_cloud",
+    "all",
+];
 const DEFAULT_LIMIT: usize = 50;
 
 /// `grep --corpus` reads a flattened extract, so every flag that selects transcripts or
@@ -156,6 +163,11 @@ pub enum Cmd {
             help = "Codex sessions directory to search [default: ~/.codex/sessions]"
         )]
         codex_root: Option<PathBuf>,
+        #[arg(
+            long,
+            help = "Cursor projects directory to search [default: ~/.cursor/projects]"
+        )]
+        cursor_root: Option<PathBuf>,
         /// Emit one JSON object per transcript.
         #[arg(long)]
         json: bool,
@@ -534,8 +546,15 @@ fn dispatch(cmd: Cmd) -> Result<(), CliExit> {
             discovery,
             provider,
             codex_root,
+            cursor_root,
             json,
-        } => commands::list::run(&discovery, &provider, codex_root.as_deref(), json),
+        } => commands::list::run(
+            &discovery,
+            &provider,
+            codex_root.as_deref(),
+            cursor_root.as_deref(),
+            json,
+        ),
         Cmd::Show {
             path,
             head,

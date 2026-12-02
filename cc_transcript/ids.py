@@ -2,15 +2,16 @@
 
 This module is import-light by contract: it depends on the standard library
 only, so the hook hot path can import it without paying for the parser or any
-heavy dependency. It defines the only session key in the system (the Claude
-session UUID), the universal :class:`EventRef` handle, and the single
-cross-language tool-content digest.
+heavy dependency. It defines the session key (Claude UUIDs, Codex UUIDv7s,
+Cursor conversation ids, and Cursor Cloud Agent ``bc-...`` ids), the universal
+:class:`EventRef` handle, and the single cross-language tool-content digest.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING, NewType
@@ -20,11 +21,29 @@ if TYPE_CHECKING:
     from typing import Any
 
 MAX_SAFE_INTEGER = 2**53 - 1
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 SessionId = NewType("SessionId", str)
 EventUuid = NewType("EventUuid", str)
 ToolUseId = NewType("ToolUseId", str)
 ToolDigest = NewType("ToolDigest", str)
+
+
+def is_valid_session_id(value: str) -> bool:
+    """Whether ``value`` is a well-formed session identifier across providers.
+
+    Accepts Claude Code UUIDs, Codex UUIDv7s, Cursor IDE conversation ids, and
+    Cursor Cloud Agent ``bc-<uuid>`` ids while rejecting empty strings, path
+    separators, traversal tokens (``..``), and whitespace.
+    """
+    return bool(value) and ".." not in value and SESSION_ID_RE.fullmatch(value) is not None
+
+
+def validate_session_id(value: str) -> SessionId:
+    """Validates ``value`` as a :data:`SessionId`, raising ``ValueError`` if malformed."""
+    if not is_valid_session_id(value):
+        raise ValueError(f"invalid session id: {value!r}")
+    return SessionId(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +52,10 @@ class EventRef:
 
     The universal handle for pointing back at full content: every anchor
     parameter across the platform takes an ``EventRef``. Paths are never part
-    of a reference — transcripts are located by session UUID.
+    of a reference — transcripts are located by session id.
 
     Attributes:
-        session_id: The Claude session UUID the event belongs to.
+        session_id: The session identifier the event belongs to.
         event_uuid: The transcript entry's unique identifier.
         tool_use_id: The tool-use block id, when the reference names a tool
             call rather than a whole entry.

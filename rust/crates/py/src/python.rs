@@ -23,10 +23,12 @@ use cc_transcript_core::command::CommandLine;
 use cc_transcript_core::cost::{cost_of, CostError};
 use cc_transcript_core::facts;
 use cc_transcript_core::filter::{compile_spec, spec_keep, spec_labels, CompiledSpec};
-use cc_transcript_core::gateway::{parse_transcript_bytes, transcript_session_activity};
+use cc_transcript_core::gateway::{
+    parse_transcript_bytes, parse_transcript_source, transcript_session_activity, TranscriptSource,
+};
 use cc_transcript_core::ids;
 use cc_transcript_core::notifications::Notifications;
-use cc_transcript_core::parse::{parse_bytes, parse_print_envelope};
+use cc_transcript_core::parse::{parse_bytes, parse_print_envelope, parse_timestamp};
 use cc_transcript_core::query::{FileRef, Session};
 use cc_transcript_core::snapshot::ChunkRows;
 use cc_transcript_core::types::{epoch_ms, Entry};
@@ -180,6 +182,51 @@ fn parse_bytes_py<'py>(
         None => None,
     };
     let parsed = parse_transcript_bytes(raw).map_err(parse_err)?;
+    let provider = parsed.provider.as_str();
+    let lines = match filter {
+        Some(spec) => parsed
+            .entries
+            .into_iter()
+            .filter(|e| spec_keep(&spec, e))
+            .collect(),
+        None => parsed.entries,
+    };
+    parsed_file_to_py(
+        py,
+        ParsedFile {
+            path: None,
+            mtime: 0.0,
+            provider,
+            lines,
+        },
+    )
+}
+
+#[pyo3_stub_gen::derive::gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (bc_id, body, fetched_at=None, spec_json=None))]
+#[gen_stub(override_return_type(type_repr = "cc_transcript.models.Transcript", imports = ("cc_transcript.models",)))]
+fn parse_remote_transcript<'py>(
+    py: Python<'py>,
+    bc_id: String,
+    #[gen_stub(override_type(type_repr = "bytes"))] body: &[u8],
+    fetched_at: Option<String>,
+    spec_json: Option<String>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let filter = match spec_json {
+        Some(json) => Some(compile_spec(&json).map_err(PyValueError::new_err)?),
+        None => None,
+    };
+    let ts = match fetched_at {
+        Some(raw) => Some(parse_timestamp(&raw).map_err(parse_err)?),
+        None => None,
+    };
+    let parsed = parse_transcript_source(TranscriptSource::Remote {
+        bc_id,
+        body,
+        fetched_at: ts,
+    })
+    .map_err(parse_err)?;
     let provider = parsed.provider.as_str();
     let lines = match filter {
         Some(spec) => parsed
@@ -1078,6 +1125,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::snapshots::add_functions(m)?;
     m.add_function(wrap_pyfunction!(stream_parse, m)?)?;
     m.add_function(wrap_pyfunction!(parse_bytes_py, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_remote_transcript, m)?)?;
     m.add_function(wrap_pyfunction!(project_request_body, m)?)?;
     m.add_function(wrap_pyfunction!(parse_print_result, m)?)?;
     m.add_function(wrap_pyfunction!(cost_of_json, m)?)?;
@@ -1148,6 +1196,12 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::codex::codex_discover, m)?)?;
     m.add_function(wrap_pyfunction!(crate::codex::codex_children_of, m)?)?;
     m.add_function(wrap_pyfunction!(crate::codex::codex_resolve, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_discover, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_discover_cloud, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_resolve, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_subagents_of, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_subagent_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::cursor::cursor_is_subagent_path, m)?)?;
     crate::views::add_view_classes(m)?;
     m.py()
         .import("collections.abc")?

@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init","session_id":"cursor-agent-stream-01","cwd":"/workspace/demo","model":"claude-4-sonnet","timestamp":"2026-12-02T11:00:00Z"}
+{"type":"user","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Delete stale.txt and run git status."}]}}
+{"type":"thinking","subtype":"completed","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:02Z","text":"Will remove stale.txt and check status."}
+{"type":"tool_call","subtype":"started","call_id":"tc_del_1","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:03Z","tool_call":{"deleteToolCall":{"args":{"path":"stale.txt"}}}}
+{"type":"tool_call","subtype":"completed","call_id":"tc_del_1","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:04Z","tool_call":{"deleteToolCall":{"args":{"path":"stale.txt"},"result":{"success":{"content":"Deleted stale.txt"}}}}}
+{"type":"tool_call","subtype":"started","call_id":"tc_sh_1","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:05Z","tool_call":{"shellToolCall":{"args":{"command":"git status --short"}}}}
+{"type":"tool_call","subtype":"completed","call_id":"tc_sh_1","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:06Z","tool_call":{"shellToolCall":{"args":{"command":"git status --short"},"result":{"success":{"stdout":" D stale.txt\n"}}}}}
+{"type":"assistant","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:07Z","message":{"role":"assistant","content":[{"type":"text","text":"Deleted stale.txt and confirmed via git status."}]}}
+{"type":"result","subtype":"success","session_id":"cursor-agent-stream-01","timestamp":"2026-12-02T11:00:08Z"}

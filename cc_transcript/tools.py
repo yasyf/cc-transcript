@@ -77,9 +77,11 @@ TOOL_ALIASES: dict[str, str] = {
     "Bash": "Execute",
     "Edit": "apply_patch",
     "Write": "Create",
+    "Read": "ReadCanvas",
     "Agent": "Task",
     "WebFetch": "FetchUrl",
     "ExitPlanMode": "ExitSpecMode",
+    "AskUserQuestion": "AskQuestion",
 }
 
 
