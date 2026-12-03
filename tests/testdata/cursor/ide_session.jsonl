@@ -1,0 +1,8 @@
+{"role":"user","conversation_id":"conv-cursor-ide-0001","cwd":"/workspace/demo","cursor_version":"0.48.0","timestamp":"2026-12-02T10:00:00Z","message":{"content":[{"type":"text","text":"Inspect src/app.py, replace foo with bar, and run pytest."}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:00:02Z","message":{"content":[{"type":"thinking","thinking":"First read src/app.py to locate foo."},{"type":"tool_use","id":"call_read_1","name":"Read","input":{"path":"src/app.py"}}]}}
+{"role":"user","timestamp":"2026-12-02T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_read_1","content":"def greet():\n    return 'foo'\n"}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:00:05Z","message":{"content":[{"type":"tool_use","id":"call_edit_1","name":"StrReplace","input":{"path":"src/app.py","old_string":"'foo'","new_string":"'bar'"}}]}}
+{"role":"user","timestamp":"2026-12-02T10:00:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_edit_1","content":"Replaced 1 occurrence."}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:00:08Z","message":{"content":[{"type":"tool_use","id":"call_shell_1","name":"Shell","input":{"command":"uv run pytest -q","block_until_ms":30000}}]}}
+{"role":"user","timestamp":"2026-12-02T10:00:12Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_shell_1","content":"1 passed in 0.12s"}]}}
+{"role":"assistant","model":"claude-4-sonnet","timestamp":"2026-12-02T10:00:14Z","message":{"content":[{"type":"text","text":"Updated src/app.py and verified tests pass."}]}}

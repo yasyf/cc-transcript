@@ -97,7 +97,8 @@ def resolve(session_id: SessionId, *, root: Path | None = None) -> Path | None:
     ``(session_id, resolved root)`` and revalidated on the next hit, so a
     repeated probe skips the recursive scan while a pruned transcript still
     forces a fresh one. When the projects tree yields nothing, the codex
-    sessions tree is tried as a fallback, so a codex session id resolves too.
+    sessions tree and then the Cursor projects tree are tried as fallbacks, so
+    codex and Cursor session ids resolve too.
 
     Returns:
         The newest-mtime real path, or None when no transcript exists.
@@ -110,7 +111,11 @@ def resolve(session_id: SessionId, *, root: Path | None = None) -> Path | None:
     if hit is None:
         from cc_transcript import codex
 
-        return codex.find_transcript(session_id)
+        if (codex_hit := codex.find_transcript(session_id)) is not None:
+            return codex_hit
+        from cc_transcript import cursor
+
+        return cursor.find_transcript(session_id)
     TRANSCRIPT_MEMO[key] = hit
     return hit
 
@@ -118,10 +123,10 @@ def resolve(session_id: SessionId, *, root: Path | None = None) -> Path | None:
 def is_subagent_path(path: Path) -> bool:
     """Whether ``path`` names a subagent sidechain transcript.
 
-    Matches the ``agent-<tool_use_id>.jsonl`` naming convention that
-    :func:`subagent_paths` discovers.
+    Matches the Claude Code ``agent-<tool_use_id>.jsonl`` convention and the
+    Cursor IDE ``agent-transcripts/<id>/subagents/<sub_id>.jsonl`` convention.
     """
-    return _native.discovery_is_subagent_path(path)
+    return _native.discovery_is_subagent_path(path) or _native.cursor_is_subagent_path(path)
 
 
 def subagent_paths(path: Path) -> tuple[Path, ...]:
@@ -129,12 +134,19 @@ def subagent_paths(path: Path) -> tuple[Path, ...]:
 
     Claude Code writes subagent transcripts as
     ``<parent>/<stem>/subagents/agent-<tool_use_id>.jsonl`` next to the main
-    transcript; macOS resource-fork artifacts (``._*``) are skipped.
+    transcript; Cursor IDE writes them under ``<parent>/subagents/<id>.jsonl``
+    inside ``agent-transcripts/<conversation_id>/``. macOS resource-fork
+    artifacts (``._*``) are skipped.
 
     Returns:
         The sidechain files sorted by path; ``()`` when none exist.
     """
-    return tuple(_native.discovery_subagent_paths(path))
+    found = _native.discovery_subagent_paths(path)
+    if found:
+        return tuple(found)
+    if path.parent.name == path.stem and path.parent.parent.name == "agent-transcripts":
+        return tuple(_native.cursor_subagent_paths(path))
+    return ()
 
 
 def subagent_transcripts(path: Path) -> dict[ToolUseId, Path]:
@@ -147,7 +159,4 @@ def subagent_transcripts(path: Path) -> dict[ToolUseId, Path]:
     Returns:
         A mapping from tool-use id to sidechain file; ``{}`` when none exist.
     """
-    return {
-        ToolUseId(tool_use_id): p
-        for tool_use_id, p in _native.discovery_subagent_transcripts(path).items()
-    }
+    return {ToolUseId(tool_use_id): p for tool_use_id, p in _native.discovery_subagent_transcripts(path).items()}

@@ -21,7 +21,7 @@ use crate::views::events::event_view;
 /// Attributes:
 ///     path: The transcript's path on disk; None for a bytes parse.
 ///     mtime: The transcript's modification time when parsed.
-///     provider: The transcript's source provider: "claude" or "codex".
+///     provider: The transcript's source provider: "claude", "codex", "cursor_ide", or "cursor_cloud".
 ///     events: The parsed events, in file order.
 #[pyo3_stub_gen::derive::gen_stub_pyclass]
 #[pyclass(name = "Transcript", module = "cc_transcript.models", frozen)]
@@ -46,7 +46,7 @@ impl TranscriptView {
     }
 
     #[getter]
-    #[gen_stub(override_return_type(type_repr = "typing.Literal[\"claude\", \"codex\"]", imports = ("typing",)))]
+    #[gen_stub(override_return_type(type_repr = "typing.Literal[\"claude\", \"codex\", \"cursor_ide\", \"cursor_cloud\"]", imports = ("typing",)))]
     fn provider(&self) -> &'static str {
         self.provider
     }

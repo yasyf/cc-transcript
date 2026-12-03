@@ -74,7 +74,7 @@ class Description(WireModel):
     inode: Decimal
     mtime_ns: Decimal
     ctime_ns: Decimal
-    provider: Literal["claude", "codex"]
+    provider: Literal["claude", "codex", "cursor_ide", "cursor_cloud"]
     parser_version: Token
     source_bytes: Count
     window_start: Count

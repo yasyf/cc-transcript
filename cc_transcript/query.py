@@ -431,9 +431,7 @@ class ToolCallQuery:
         return self.where(
             lambda use: (
                 isinstance(raw := use.call.raw, Mapping)
-                and all(
-                    key in raw and input_rule_matches(rule, raw[key]) for key, rule in rules.items()
-                )
+                and all(key in raw and input_rule_matches(rule, raw[key]) for key, rule in rules.items())
             )
         )
 
@@ -623,8 +621,7 @@ class Session:
         matches = [
             positions[use.ref.event_uuid]
             for use in self.tool_calls.with_errors
-            if use.call.matches(tool)
-            and (file is None or any(file in path for path in file_paths_of(use.call)))
+            if use.call.matches(tool) and (file is None or any(file in path for path in file_paths_of(use.call)))
         ]
         return windowed(self, max(matches) + 1, len(self)) if matches else windowed(self, 0, 0)
 
@@ -634,11 +631,7 @@ class Session:
         With no matching call the whole window is returned.
         """
         positions = event_positions(self.turns)
-        matches = [
-            positions[use.ref.event_uuid]
-            for use in self.tool_calls.with_errors
-            if use.call.matches(tool)
-        ]
+        matches = [positions[use.ref.event_uuid] for use in self.tool_calls.with_errors if use.call.matches(tool)]
         return windowed(self, 0, max(matches)) if matches else self
 
     def prior(self) -> Session:
@@ -850,7 +843,7 @@ class DeepSession:
     Attributes:
         session: The whole-session view of the reached transcript.
         path: The transcript file it was loaded from.
-        provider: Its source provider, ``"claude"`` or ``"codex"``.
+        provider: Its source provider: ``"claude"``, ``"codex"``, ``"cursor_ide"``, or ``"cursor_cloud"``.
         depth: Distance from the root; ``1`` is a direct sidechain or attachment.
         spawned_by: The dispatching tool-use id parsed from an ``agent-<id>``
             sidechain stem, or None for an attachment.
@@ -1042,7 +1035,10 @@ def reachable_from(
 
 
 def sidechain_listing(parent: Path) -> tuple[tuple[Path, Path], ...]:
-    directory = parent.parent / parent.stem / "subagents"
+    if parent.parent.name == parent.stem and parent.parent.parent.name == "agent-transcripts":
+        directory = parent.parent / "subagents"
+    else:
+        directory = parent.parent / parent.stem / "subagents"
     try:
         stat = directory.stat()
     except OSError:
@@ -1122,8 +1118,16 @@ def lift_deep_session(path: Path, depth: int, spawned_by: ToolUseId | None) -> t
         settled = stamp_of(os.fstat(handle.fileno())) == stamp
     events = list((transcript := parsed(path, raw, stamp, settled)).events)
     session_id = (found := session_id_of(events)) or SessionId(path.stem)
-    cut = raw.rfind(b"\n") + 1
-    committed = len(events) if cut == len(raw) else len(events) - len(parsed(path, raw[cut:], stamp, settled).events)
+    if transcript.provider == "claude":
+        cut = raw.rfind(b"\n") + 1
+        committed = (
+            len(events) if cut == len(raw) else len(events) - len(parsed(path, raw[cut:], stamp, settled).events)
+        )
+        fence = raw[max(cut - DEEP_LIFT_FENCE, 0) : cut]
+    else:
+        cut = len(raw)
+        committed = len(events)
+        fence = b""
     activity = (lift := ActivityLift(session_id)).extend(events[:committed])
     return DeepLift(
         stamp=stamp,
@@ -1138,16 +1142,19 @@ def lift_deep_session(path: Path, depth: int, spawned_by: ToolUseId | None) -> t
         ),
         lift=lift,
         consumed=cut,
-        fence=raw[max(cut - DEEP_LIFT_FENCE, 0) : cut],
+        fence=fence,
         found=found,
         provider=transcript.provider if events else None,
         grown_at=monotonic(),
     ), settled
 
 
+INCREMENTAL_PROVIDERS = frozenset({"claude"})
+
+
 def grown_lift(held: DeepLift, path: Path, stamp: LiftStamp) -> DeepLift | None:
     if (
-        held.provider not in (None, "claude")
+        (held.provider is not None and held.provider not in INCREMENTAL_PROVIDERS)
         or stamp[3] != held.stamp[3]
         or stamp[0] <= held.stamp[0]
         or stamp[0] < held.consumed

@@ -1,0 +1,12 @@
+{
+  "name": "cc-transcript",
+  "description": "Investigate Claude Code, Codex, and Cursor transcripts token-efficiently via the cc-transcript CLI: list, stats, grep, and show instead of reading raw JSONL.",
+  "version": "0.2.164",
+  "author": {
+    "name": "Yasyf Mohamedali",
+    "url": "https://github.com/yasyf"
+  },
+  "homepage": "https://github.com/yasyf/cc-transcript",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "skills": "./skills/"
+}

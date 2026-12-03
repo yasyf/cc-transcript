@@ -1,0 +1,43 @@
+{
+  "bcId": "bc-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+  "cwd": "/agent/repos/demo",
+  "model": "claude-4-sonnet",
+  "turns": [
+    {
+      "id": "turn-1",
+      "role": "user",
+      "content": "Fix the typo in README.md",
+      "timestamp": "2026-12-02T14:00:00Z"
+    },
+    {
+      "id": "turn-2",
+      "role": "assistant",
+      "content": "Fixing README.md now.",
+      "tool_calls": [
+        {
+          "id": "tc_1",
+          "name": "StrReplace",
+          "input": {
+            "path": "README.md",
+            "old_string": "teh",
+            "new_string": "the"
+          }
+        }
+      ],
+      "timestamp": "2026-12-02T14:00:02Z"
+    },
+    {
+      "id": "turn-3",
+      "role": "tool",
+      "tool_call_id": "tc_1",
+      "content": "Updated README.md",
+      "timestamp": "2026-12-02T14:00:03Z"
+    },
+    {
+      "id": "turn-4",
+      "role": "assistant",
+      "content": "Fixed the typo in README.md.",
+      "timestamp": "2026-12-02T14:00:05Z"
+    }
+  ]
+}

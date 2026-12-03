@@ -58,6 +58,7 @@ impl StoreState {
                         Provider::Codex => {
                             source.codex_raw.is_some() && source.stamp.size < stamp.size
                         }
+                        Provider::CursorIde | Provider::CursorCloud => false,
                     }
             };
             self.latest

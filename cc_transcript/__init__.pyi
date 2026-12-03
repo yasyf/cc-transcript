@@ -74,6 +74,10 @@ from cc_transcript.cost import (
     resolve_pricing as resolve_pricing,
 )
 
+from cc_transcript.cursor import (
+    CursorTranscript as CursorTranscript,
+)
+
 from cc_transcript.decisions import (
     Action as Action,
     DECISIONS_DDL as DECISIONS_DDL,
@@ -136,7 +140,9 @@ from cc_transcript.ids import (
     ToolDigest as ToolDigest,
     ToolUseId as ToolUseId,
     canonical_json as canonical_json,
+    is_valid_session_id as is_valid_session_id,
     tool_digest as tool_digest,
+    validate_session_id as validate_session_id,
 )
 
 from cc_transcript.models import (
@@ -351,6 +357,7 @@ __all__ = [
     "Correction",
     "CorrectionLog",
     "CostBreakdown",
+    "CursorTranscript",
     "DECISIONS_DDL",
     "Decision",
     "DecisionLog",
@@ -510,6 +517,7 @@ __all__ = [
     "hunk_overlap",
     "hunks_of",
     "hydrate_windows",
+    "is_valid_session_id",
     "keep",
     "keep_only",
     "labels_for",
@@ -555,4 +563,5 @@ __all__ = [
     "tool_uses",
     "unregister_mcp_tool",
     "user_line",
+    "validate_session_id",
 ]

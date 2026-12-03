@@ -376,17 +376,39 @@ def test_file_path_of_covers_file_shaped_calls() -> None:
 @pytest.mark.usefixtures("registered_syn_specs")
 def test_expand_tool_names_includes_registered_and_alias_spellings() -> None:
     assert expand_tool_names("Bash|Write") == frozenset(
-        {"Bash", "Execute", "exec_command", "Write", "Create", SYN_GATE_WRITE}
+        {
+            "Bash",
+            "Execute",
+            "exec_command",
+            "Shell",
+            "Write",
+            "Create",
+            "Delete",
+            "WriteCanvas",
+            SYN_GATE_WRITE,
+        }
     )
-    assert expand_tool_names("Execute") == frozenset({"Bash", "Execute", "exec_command"})
+    assert expand_tool_names("Execute") == frozenset({"Bash", "Execute", "exec_command", "Shell"})
     assert expand_tool_names("Edit|Write") == frozenset(
-        {"Edit", "apply_patch", "Write", "Create", SYN_SPAN_EDIT, SYN_GATE_WRITE}
+        {
+            "Edit",
+            "apply_patch",
+            "StrReplace",
+            "Write",
+            "Create",
+            "Delete",
+            "WriteCanvas",
+            SYN_SPAN_EDIT,
+            SYN_GATE_WRITE,
+        }
     )
     assert expand_tool_names("Grep") == frozenset({"Grep"})
 
 
 def test_expand_tool_names_omits_unregistered_names() -> None:
-    assert expand_tool_names("Edit|Write") == frozenset({"Edit", "apply_patch", "Write", "Create"})
+    assert expand_tool_names("Edit|Write") == frozenset(
+        {"Edit", "apply_patch", "StrReplace", "Write", "Create", "Delete", "WriteCanvas"}
+    )
 
 
 def test_apply_patch_forward_aliases_to_edit() -> None:
@@ -921,9 +943,7 @@ def test_plural_edit_projections_accept_fallback_calls() -> None:
 
 
 def test_update_plan_and_write_stdin_decode_arguments() -> None:
-    plan = parse_tool_call(
-        "update_plan", '{"plan": [{"step": "a", "status": "pending"}], "explanation": "why"}'
-    )
+    plan = parse_tool_call("update_plan", '{"plan": [{"step": "a", "status": "pending"}], "explanation": "why"}')
     assert isinstance(plan, UpdatePlanCall)
     assert plan.plan == [{"step": "a", "status": "pending"}]
     assert plan.explanation == "why"

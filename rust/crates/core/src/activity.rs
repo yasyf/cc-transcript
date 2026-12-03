@@ -17,7 +17,7 @@ const NOTIFICATION_MARKER: &str = "<task-notification>";
 // tools.py expand_tool_names("Agent|Task|Bash") / ("Agent|Task"), pre-expanded
 // here because the alias table never crosses the language boundary.
 static BACKGROUND_TOOLS: Lazy<HashSet<String>> = Lazy::new(|| {
-    HashSet::from(["Agent", "Task", "Bash", "Execute", "exec_command"].map(String::from))
+    HashSet::from(["Agent", "Task", "Bash", "Execute", "exec_command", "Shell"].map(String::from))
 });
 static TASK_TOOLS: Lazy<HashSet<String>> =
     Lazy::new(|| HashSet::from(["Agent", "Task"].map(String::from)));
@@ -36,7 +36,13 @@ impl Default for ActivityOpts {
             // tools.py expand_tool_names("AskUserQuestion|ExitPlanMode"), pre-expanded
             // here because the alias table never crosses the language boundary.
             human_facing_tools: HashSet::from(
-                ["AskUserQuestion", "ExitPlanMode", "ExitSpecMode"].map(String::from),
+                [
+                    "AskUserQuestion",
+                    "AskQuestion",
+                    "ExitPlanMode",
+                    "ExitSpecMode",
+                ]
+                .map(String::from),
             ),
         }
     }

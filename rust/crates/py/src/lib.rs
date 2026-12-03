@@ -8,6 +8,7 @@ mod codex;
 mod command;
 mod context;
 mod corrections;
+mod cursor;
 mod discovery;
 mod feedback;
 mod judge;
