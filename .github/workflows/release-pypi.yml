@@ -18,6 +18,14 @@ jobs:
       python-version: "3.13"
       maturin: true
       maturin-scripts: cc-transcript-owner
+      # The shared default, except macos-x86_64 cross-builds on the arm64 runner: the Intel
+      # runner took ~14 billed minutes against ~9 on arm64. Release never ran this wheel on
+      # Intel either way; it only builds it.
+      maturin-matrix: >-
+        [{"id":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin","manylinux":""},
+        {"id":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","manylinux":""},
+        {"id":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","manylinux":"2_28"},
+        {"id":"linux-aarch64","os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","manylinux":"2_28"}]
 
   # PyPI Trusted Publishing must run in THIS repo's workflow — it authenticates via the OIDC
   # job_workflow_ref claim, which inside a reusable workflow points at homebrew-tap, not here
