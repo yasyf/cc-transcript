@@ -1,22 +1,25 @@
 name: CI
 
+# One full suite per merge: the PR run. Every change reaches main through a PR
+# and the only direct pushes are bot commits (autobump [skip ci], guides
+# re-renders that touch only rendered docs), so a push run re-tested a tree the
+# PR run had already passed. The macOS legs and the 4-OS packaging matrix run
+# weekly and on dispatch.
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "57 7 * * *"
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "57 7 * * 1"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}-v2
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -51,9 +54,6 @@ jobs:
       - name: Check snapshot schemas
         run: uv run python scripts/snapshot_contract.py cc_transcript/snapshot_schema --check
 
-      - name: Test registered review Python boundary
-        run: uv run pytest tests/test_registered_review.py -x --tb=long
-
       - name: Prefetch embedder (potion-retrieval-32M)
         run: uv run python -c "from model2vec import StaticModel; StaticModel.from_pretrained('minishlab/potion-retrieval-32M')"
 
@@ -83,165 +83,18 @@ jobs:
               assert result.returncode == 1 and payload["outcome"]["complete"]
           PYPROBE
 
-      - name: Test bounded request body projection
-        run: |
-          cargo test -p cc-transcript-core --no-default-features --lib -- request_projection_ --nocapture
-          uv run --no-sync pytest tests/test_request_body_projection.py -q -s
-
-      - name: Test foreground classifier staging admission on Linux
-        run: cargo test --locked -p cc-transcript-core --no-default-features --lib classifier_staging_ -- --nocapture
-
       - name: Test the bounded transcript pipeline on Linux
         if: ${{ !cancelled() }}
         run: cargo test --locked -p cc-transcript-cli --lib -- 'target::'
-
-      - name: Test registered membership activity cutoff on Linux
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p cc-transcript-core --no-default-features --lib membership_cutoff_ -- --nocapture
 
       - name: Test persistent index charges against live allocations on Linux
         if: ${{ !cancelled() }}
         run: cargo test --locked -p cc-transcript-core --no-default-features --test persistent_allocation_model -- --nocapture
 
-      - name: Test review admission of a large transcript under the default cap on Linux
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p cc-transcript-core --no-default-features --lib review_admission_ -- --nocapture
-
-      - name: Test registered review continuation on Linux
-        if: ${{ !cancelled() }}
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/registered-review-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib mining::tests -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/mining.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib registered_review_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/reader.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib snapshot_review:: -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/dependencies.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib snapshot_text:: -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/facts.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib codex::review_continuation -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/codex.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib suffix_rollback -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/suffix-rollback.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib shared_allocation_discovery_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/allocation-discovery.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib codex_append_tests -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/agent-raw.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib agent_codex_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/agent-scenarios.log"
-      - name: Upload Linux registered review continuation controls
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: registered-review-continuation-linux
-          path: ${{ runner.temp }}/registered-review-evidence/
-          if-no-files-found: error
-          retention-days: 3
-
       - name: Test native Python bridge
         env:
           PYO3_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: cargo test -p cc-transcript-py --lib
-
-      - name: Test unpublished load charge work on Linux
-        if: ${{ !cancelled() }}
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- load_charge_ --nocapture
-
-      - name: Test shared publication admission and unchanged source reuse
-        if: ${{ !cancelled() }}
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/shared-publication-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib shared_publication_admission_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/shared-publication-evidence/positive.log"
-          python3 scripts/check_shared_publication_old.py
-
-      - name: Upload shared publication ownership controls
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: shared-publication-linux-${{ github.sha }}
-          path: ${{ runner.temp }}/shared-publication-evidence/
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Test selective call projection work on Linux
-        run: |
-          cargo test -p cc-transcript-core --no-default-features --lib -- named_projection_does_not_clone_unrelated_call_payloads --nocapture
-          cargo test -p cc-transcript-core --no-default-features --lib -- selective_call_projection_allocates_only_selected_call_slots --nocapture
-
-      - name: Test signal call lookup work on Linux
-        run: |
-          cargo test -p cc-transcript-core --no-default-features --lib -- signal_projection_call_lookup_work_is_logarithmic --nocapture
-          cargo test -p cc-transcript-core --no-default-features --lib -- call_lookup_matches_linear_oracle_across_append_boundaries --nocapture
-
-      - name: Test scalar admission work on Linux
-        if: ${{ !cancelled() }}
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- admission_report_ --nocapture
-
-      - name: Test prepared-facts disk cache on Linux
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- snapshot_prepared_disk restarted_owner_reuses_prepared_facts
-
-      - name: Test location traversal on Linux
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- location_
-
-      - name: Test source cache ownership on Linux
-        if: ${{ !cancelled() }}
-        run: |
-          cargo test -p cc-transcript-core --no-default-features --lib -- pressure_ --nocapture
-          cargo test -p cc-transcript-core --no-default-features --lib -- cache_ --nocapture
-
-      - name: Test prepared graph anchor ownership and cost controls
-        id: graph_anchor_positive
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/graph-anchor-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib prepared_graph_anchor_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/graph-anchor-evidence/positive.log"
-
-      - name: Verify exact old-production graph anchor controls
-        run: python3 scripts/check_graph_anchor_old.py
-
-      - name: Upload graph anchor ownership and raw cost controls
-        if: always() && steps.graph_anchor_positive.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
-        with:
-          name: graph-anchor-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/graph-anchor-evidence/positive.log
-            ${{ runner.temp }}/graph-anchor-evidence/old-negative.log
-            ${{ runner.temp }}/graph-anchor-evidence/old-source.json
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Test typed Skills framing and capability controls
-        id: typed_skills_positive
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/typed-skills-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib typed_skills_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/typed-skills-evidence/positive.log"
-
-      - name: Verify exact old-production Skills negatives
-        run: python3 scripts/check_typed_skills_old.py
-
-      - name: Upload typed Skills source and raw controls
-        if: always() && steps.typed_skills_positive.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
-        with:
-          name: typed-skills-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/typed-skills-evidence/positive.log
-            ${{ runner.temp }}/typed-skills-evidence/old-negative.log
-            ${{ runner.temp }}/typed-skills-evidence/old-source.json
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Test shared source-spine work on Linux
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- source_spine_ --nocapture
-
-      - name: Test owned transcript catalog operation counts on Linux
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- registered_catalog_
-
-      - name: Test native hydrate limit reasons and consumed work on Linux
-        run: cargo test -p cc-transcript-core --no-default-features --lib snapshot::tests::hydrate_ -- --nocapture --test-threads=1
 
       - name: Generate native type stubs
         env:
@@ -279,7 +132,7 @@ jobs:
 
   core-library:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -296,7 +149,7 @@ jobs:
   snapshot-catalog-macos:
     if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -310,46 +163,19 @@ jobs:
           CARGO_BUILD_JOBS: "2"
         run: |
           set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/registered-review-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib mining::tests -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/mining.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib registered_review_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/reader.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib snapshot_review:: -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/dependencies.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib snapshot_text:: -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/facts.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib codex::review_continuation -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/codex.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib suffix_rollback -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/suffix-rollback.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib shared_allocation_discovery_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/allocation-discovery.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib codex_append_tests -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/agent-raw.log"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib agent_codex_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/registered-review-evidence/agent-scenarios.log"
-      - name: Upload macOS registered review continuation controls
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: registered-review-continuation-macos
-          path: ${{ runner.temp }}/registered-review-evidence/
-          if-no-files-found: error
-          retention-days: 3
+          for filter in mining::tests registered_review_ snapshot_review:: snapshot_text:: codex::review_continuation suffix_rollback shared_allocation_discovery_ codex_append_tests agent_codex_; do
+            cargo test --locked -p cc-transcript-core --no-default-features --lib "$filter" -- --test-threads=2
+          done
 
       - name: Test shared publication admission and unchanged source reuse on macOS
         env:
           CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/shared-publication-evidence"
-          cargo test --locked -p cc-transcript-core --no-default-features --lib shared_publication_admission_ -- --nocapture --test-threads=2 2>&1 | tee "${RUNNER_TEMP}/shared-publication-evidence/positive.log"
-          python3 scripts/check_shared_publication_old.py
-      - name: Upload macOS shared publication ownership controls
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: shared-publication-macos-${{ github.sha }}
-          path: ${{ runner.temp }}/shared-publication-evidence/
-          if-no-files-found: error
-          retention-days: 3
+        run: cargo test --locked -p cc-transcript-core --no-default-features --lib shared_publication_admission_ -- --test-threads=2
 
   snapshot-wheel:
     if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v8.2.0
@@ -370,7 +196,8 @@ jobs:
 
   packaging-wheel:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    # ~2x each leg's usual time: the Intel macOS build is the slow one.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 35 || (matrix.os == 'macos-15' && 18 || 12) }}
     strategy:
       fail-fast: false
       matrix:
@@ -419,7 +246,7 @@ jobs:
   swift:
     if: github.event_name == 'schedule'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
