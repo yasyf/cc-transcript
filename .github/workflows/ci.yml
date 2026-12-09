@@ -3,8 +3,9 @@ name: CI
 # One full suite per merge: the PR run. Every change reaches main through a PR
 # and the only direct pushes are bot commits (autobump [skip ci], guides
 # re-renders that touch only rendered docs), so a push run re-tested a tree the
-# PR run had already passed. The macOS legs and the 4-OS packaging matrix run
-# weekly and on dispatch.
+# PR run had already passed. The weekly run is macOS only: its Linux legs
+# re-graded what every PR already graded, and each release builds the same
+# wheels. Dispatch also runs the ARM and macOS installed-wheel legs.
 on:
   pull_request:
     branches: [main]
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -130,9 +132,12 @@ jobs:
           .wheel-smoke/bin/python -c "import cc_transcript; assert cc_transcript.parse(b'').path is None"
           .wheel-smoke/bin/cc-transcript-owner --build smoke < /dev/null
 
+  # Also builds and checks the sdist wheel, which was the ubuntu packaging-wheel job: neither
+  # shares compile work with `test`, so they share this runner and run beside it.
   core-library:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -143,8 +148,48 @@ jobs:
         with:
           cache-on-failure: true
 
+      - uses: astral-sh/setup-uv@v8.2.0
+        with:
+          python-version: "3.13"
+
       - name: Test the whole core library on Linux
         run: cargo test --locked -p cc-transcript-core --no-default-features --lib --test mcp_registry
+
+      # What the ubuntu packaging-wheel job checked: a wheel built from the sdist (so the sdist
+      # is complete), from a clean worktree of this commit so no build output leaks into it.
+      - name: Build wheel from source distribution
+        id: sdist-wheel
+        if: ${{ !cancelled() }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/sdist-src" HEAD
+          cd "$RUNNER_TEMP/sdist-src"
+          uv build --out-dir "$RUNNER_TEMP/sdist-dist"
+
+      - name: Install wheel in a fresh environment
+        id: sdist-install
+        if: ${{ !cancelled() && steps.sdist-wheel.outcome == 'success' }}
+        run: |
+          uv venv "$RUNNER_TEMP/sdist-smoke"
+          uv pip install --python "$RUNNER_TEMP/sdist-smoke/bin/python" "$RUNNER_TEMP"/sdist-dist/*.whl
+
+      - name: Test installed registered review boundary
+        if: ${{ !cancelled() && steps.sdist-install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          wheel_python="${RUNNER_TEMP:?}/sdist-smoke/bin/python"
+          probe_root="${RUNNER_TEMP:?}/registered-review-installed"
+          uv pip install --python "$wheel_python" --only-binary :all: pytest orjson
+          mkdir -p "$probe_root/tests"
+          cp tests/test_registered_review.py tests/test_snapshots.py "$probe_root/tests/"
+          touch "$probe_root/tests/__init__.py"
+          cd "$probe_root"
+          "$wheel_python" -I -B -m pytest -c /dev/null tests/test_registered_review.py -x -s --tb=long
+
+      - name: Verify distribution contents and installed NLP APIs
+        if: ${{ !cancelled() && steps.sdist-install.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/sdist-smoke/bin/python" -I scripts/check_distribution.py "$RUNNER_TEMP/sdist-dist" > "$RUNNER_TEMP/distribution-proof.json"
+          cat "$RUNNER_TEMP/distribution-proof.json"
 
   snapshot-catalog-macos:
     if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
@@ -156,21 +201,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test owned transcript catalog operation counts on macOS
         run: cargo test -p cc-transcript-core --no-default-features --lib -- registered_catalog_
+      # Only the macOS-specific filters: the review-continuation and shared-publication
+      # filters are all in the whole-library run core-library does on Linux for every PR.
       - name: Test the FSEvents transcript index on macOS
         run: cargo test --locked -p cc-transcript-cli --lib -- 'index::'
-      - name: Test registered review continuation on macOS
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: |
-          set -euo pipefail
-          for filter in mining::tests registered_review_ snapshot_review:: snapshot_text:: codex::review_continuation suffix_rollback shared_allocation_discovery_ codex_append_tests agent_codex_; do
-            cargo test --locked -p cc-transcript-core --no-default-features --lib "$filter" -- --test-threads=2
-          done
-
-      - name: Test shared publication admission and unchanged source reuse on macOS
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: cargo test --locked -p cc-transcript-core --no-default-features --lib shared_publication_admission_ -- --test-threads=2
 
   snapshot-wheel:
     if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
@@ -194,14 +228,17 @@ jobs:
           cd .snapshot-tests
           ../.snapshot-smoke/bin/python -I -m pytest --confcutdir=. --import-mode=importlib tests/test_snapshots.py tests/test_snapshot_metadata_prose.py
 
+  # Installed-wheel legs off ubuntu, on dispatch only (core-library covers ubuntu). Each
+  # release builds these same wheels, so a schedule re-ran them for nothing.
   packaging-wheel:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     # ~2x each leg's usual time: the Intel macOS build is the slow one.
     timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 35 || (matrix.os == 'macos-15' && 18 || 12) }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-latest", "ubuntu-24.04-arm", "macos-15", "macos-15-intel"]' || (github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm"]')) }}
+        os: ["ubuntu-24.04-arm", "macos-15", "macos-15-intel"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v8.2.0
