@@ -3,14 +3,11 @@ name: CI
 # One full suite per merge: the PR run. Every change reaches main through a PR
 # and the only direct pushes are bot commits (autobump [skip ci], guides
 # re-renders that touch only rendered docs), so a push run re-tested a tree the
-# PR run had already passed. The weekly run is macOS only: its Linux legs
-# re-graded what every PR already graded, and each release builds the same
-# wheels. Dispatch also runs the ARM and macOS installed-wheel legs.
+# PR run had already passed. The macOS legs live in macos.yml (on demand and
+# monthly). Dispatch here adds the ARM and macOS installed-wheel legs.
 on:
   pull_request:
     branches: [main]
-  schedule:
-    - cron: "57 7 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -19,7 +16,6 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -135,7 +131,6 @@ jobs:
   # Also builds and checks the sdist wheel, which was the ubuntu packaging-wheel job: neither
   # shares compile work with `test`, so they share this runner and run beside it.
   core-library:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -191,43 +186,6 @@ jobs:
           "$RUNNER_TEMP/sdist-smoke/bin/python" -I scripts/check_distribution.py "$RUNNER_TEMP/sdist-dist" > "$RUNNER_TEMP/distribution-proof.json"
           cat "$RUNNER_TEMP/distribution-proof.json"
 
-  snapshot-catalog-macos:
-    if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-    runs-on: macos-15
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Test owned transcript catalog operation counts on macOS
-        run: cargo test -p cc-transcript-core --no-default-features --lib -- registered_catalog_
-      # Only the macOS-specific filters: the review-continuation and shared-publication
-      # filters are all in the whole-library run core-library does on Linux for every PR.
-      - name: Test the FSEvents transcript index on macOS
-        run: cargo test --locked -p cc-transcript-cli --lib -- 'index::'
-
-  snapshot-wheel:
-    if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v8.2.0
-        with:
-          python-version: "3.13"
-      - uses: Swatinem/rust-cache@v2
-      - name: Build exact-source macOS wheel
-        run: uv build --wheel
-      - name: Test public snapshot API against wheel
-        run: |
-          uv venv .snapshot-smoke
-          uv pip install --python .snapshot-smoke/bin/python dist/*.whl pytest
-          mkdir -p .snapshot-tests/tests
-          touch .snapshot-tests/tests/__init__.py
-          cp tests/test_snapshots.py tests/test_snapshot_metadata_prose.py .snapshot-tests/tests/
-          cd .snapshot-tests
-          ../.snapshot-smoke/bin/python -I -m pytest --confcutdir=. --import-mode=importlib tests/test_snapshots.py tests/test_snapshot_metadata_prose.py
-
   # Installed-wheel legs off ubuntu, on dispatch only (core-library covers ubuntu). Each
   # release builds these same wheels, so a schedule re-ran them for nothing.
   packaging-wheel:
@@ -279,57 +237,3 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test bounded large-root warming
         run: cargo test --release -p cc-transcript-core --no-default-features two_hundred_megabyte_root_completes_in_three_second_steps --lib -- --ignored --test-threads=1
-
-  swift:
-    if: github.event_name == 'schedule'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust (aarch64-apple-darwin)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-          components: rustfmt
-
-      # cache-bin (default true) also keeps the swift-bridge-cli install warm.
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build bridge crate
-        run: cargo build --release -p cc_transcript_swift --target aarch64-apple-darwin
-
-      - name: Test bridge crate
-        run: cargo test -p cc_transcript_swift
-
-      - name: Build core crate (python-free, the Swift-linkage stand-in)
-        run: cargo build -p cc-transcript-core --no-default-features
-
-      - name: Test Rust core
-        run: cargo test -p cc-transcript-core --no-default-features
-
-      - name: Test Swift package against the committed xcframework
-        run: swift test --package-path swift
-
-      # The swift tests above exercise the COMMITTED binary, so they can't see
-      # a package that was never regenerated after a Rust change. Regenerate
-      # and require the text artifacts (both Package.swift manifests, generated
-      # Swift, headers) to match the committed tree; only byte-diffs in the
-      # static lib are expected (rustc version/paths) and exempt.
-      - name: Freshness guard (regenerated swift/ must match the committed tree)
-        run: |
-          scripts/build-swift-package.sh
-          drift="$(git status --porcelain -- swift Package.swift | grep -v 'libcc_transcript_swift\.a$' || true)"
-          if [ -n "$drift" ]; then
-            echo "$drift"
-            git --no-pager diff -- swift Package.swift ':!swift/RustXcframework.xcframework/macos-arm64/libcc_transcript_swift.a'
-            echo "::error::swift/ is stale — rerun scripts/build-swift-package.sh and commit the diff"
-            exit 1
-          fi
-
-      # The guard above regenerated swift/ from the current Rust source, so its
-      # xcframework is freshly built. Re-test against it: a semantic Rust change
-      # that alters only the .a (exempt from the drift check) would otherwise
-      # pass the guard with a stale committed binary.
-      - name: Test Swift package against the regenerated xcframework
-        run: swift test --package-path swift
