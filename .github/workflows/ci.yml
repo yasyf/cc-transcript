@@ -130,6 +130,7 @@ jobs:
           name: registered-review-continuation-linux
           path: ${{ runner.temp }}/registered-review-evidence/
           if-no-files-found: error
+          retention-days: 3
 
       - name: Test native Python bridge
         env:
@@ -157,6 +158,7 @@ jobs:
           name: shared-publication-linux-${{ github.sha }}
           path: ${{ runner.temp }}/shared-publication-evidence/
           if-no-files-found: error
+          retention-days: 3
 
       - name: Test selective call projection work on Linux
         run: |
@@ -206,6 +208,7 @@ jobs:
             ${{ runner.temp }}/graph-anchor-evidence/old-negative.log
             ${{ runner.temp }}/graph-anchor-evidence/old-source.json
           if-no-files-found: error
+          retention-days: 3
 
       - name: Test typed Skills framing and capability controls
         id: typed_skills_positive
@@ -229,6 +232,7 @@ jobs:
             ${{ runner.temp }}/typed-skills-evidence/old-negative.log
             ${{ runner.temp }}/typed-skills-evidence/old-source.json
           if-no-files-found: error
+          retention-days: 3
 
       - name: Test shared source-spine work on Linux
         run: cargo test -p cc-transcript-core --no-default-features --lib -- source_spine_ --nocapture
@@ -249,6 +253,7 @@ jobs:
         with:
           name: cc-transcript-stubs-${{ github.sha }}
           path: cc_transcript/_native.pyi
+          retention-days: 3
 
       - name: Type check (ty)
         continue-on-error: true
@@ -271,12 +276,6 @@ jobs:
           uv pip install --python .wheel-smoke/bin/python dist/*.whl
           .wheel-smoke/bin/python -c "import cc_transcript; assert cc_transcript.parse(b'').path is None"
           .wheel-smoke/bin/cc-transcript-owner --build smoke < /dev/null
-
-      - name: Upload tested wheel
-        uses: actions/upload-artifact@v7
-        with:
-          name: cc-transcript-linux-${{ github.sha }}
-          path: dist/*.whl
 
   core-library:
     runs-on: ubuntu-latest
@@ -328,6 +327,7 @@ jobs:
           name: registered-review-continuation-macos
           path: ${{ runner.temp }}/registered-review-evidence/
           if-no-files-found: error
+          retention-days: 3
 
       - name: Test shared publication admission and unchanged source reuse on macOS
         env:
@@ -344,6 +344,7 @@ jobs:
           name: shared-publication-macos-${{ github.sha }}
           path: ${{ runner.temp }}/shared-publication-evidence/
           if-no-files-found: error
+          retention-days: 3
 
   snapshot-wheel:
     if: contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
@@ -366,11 +367,6 @@ jobs:
           cp tests/test_snapshots.py tests/test_snapshot_metadata_prose.py .snapshot-tests/tests/
           cd .snapshot-tests
           ../.snapshot-smoke/bin/python -I -m pytest --confcutdir=. --import-mode=importlib tests/test_snapshots.py tests/test_snapshot_metadata_prose.py
-      - name: Upload tested wheel
-        uses: actions/upload-artifact@v7
-        with:
-          name: cc-transcript-macos-${{ github.sha }}
-          path: dist/*.whl
 
   packaging-wheel:
     runs-on: ${{ matrix.os }}
@@ -406,13 +402,6 @@ jobs:
         run: |
           .wheel-smoke/bin/python -I scripts/check_distribution.py dist > distribution-proof.json
           cat distribution-proof.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cc-transcript-packaging-${{ matrix.os }}-${{ github.sha }}
-          path: |
-            dist/*.whl
-            dist/*.tar.gz
-            distribution-proof.json
 
   large-root-benchmark:
     if: contains(github.event.pull_request.labels.*.name, 'large-root-benchmark')
