@@ -1210,6 +1210,27 @@ struct PendingScheduledFire {
     consumed: bool,
 }
 
+impl PendingScheduledFire {
+    fn is_parent(&self, session_id: &str, parent_uuid: &str) -> bool {
+        self.session_id == session_id && self.uuid == parent_uuid
+    }
+
+    fn matches_prompt(&self, session_id: &str, user_text: &str) -> bool {
+        !self.consumed
+            && self.session_id == session_id
+            && self
+                .prompt
+                .as_deref()
+                .is_some_and(|prompt| fire_prompt_matches(prompt, user_text))
+    }
+
+    fn is_task(&self, session_id: &str, task_id: &str) -> bool {
+        !self.consumed
+            && self.session_id == session_id
+            && self.task_id.as_deref() == Some(task_id)
+    }
+}
+
 fn fire_fields(sys: &SystemEntry) -> (Option<String>, Option<String>) {
     match &sys.detail {
         SystemDetail::Other(raw) => (
@@ -1325,11 +1346,10 @@ impl ScheduledFireTracker {
     }
 
     fn match_user(&mut self, user: &UserEntry) -> (bool, Option<String>) {
+        let sid = user.meta.session_id.as_str();
         let text = user.content.text();
-        if let Some(parent_uuid) = user.meta.parent_uuid.as_deref() {
-            if let Some(fire) = self.fires.iter_mut().rev().find(|fire| {
-                fire.session_id == user.meta.session_id && fire.uuid == parent_uuid
-            }) {
+        if let Some(parent) = user.meta.parent_uuid.as_deref() {
+            if let Some(fire) = self.fires.iter_mut().rev().find(|f| f.is_parent(sid, parent)) {
                 if !fire.consumed && parent_match_consumes(fire.prompt.as_deref(), &text) {
                     fire.consumed = true;
                 }
@@ -1337,25 +1357,14 @@ impl ScheduledFireTracker {
             }
         }
 
-        if let Some(fire) = self.fires.iter_mut().find(|fire| {
-            !fire.consumed
-                && fire.session_id == user.meta.session_id
-                && fire
-                    .prompt
-                    .as_deref()
-                    .is_some_and(|prompt| fire_prompt_matches(prompt, &text))
-        }) {
+        if let Some(fire) = self.fires.iter_mut().find(|f| f.matches_prompt(sid, &text)) {
             fire.consumed = true;
             return (true, fire.task_id.clone());
         }
 
         if user.turn_origin.as_deref() == Some("scheduled") {
             if let Some(task_id) = user.scheduled_task_id.as_deref() {
-                if let Some(fire) = self.fires.iter_mut().find(|fire| {
-                    !fire.consumed
-                        && fire.session_id == user.meta.session_id
-                        && fire.task_id.as_deref() == Some(task_id)
-                }) {
+                if let Some(fire) = self.fires.iter_mut().find(|f| f.is_task(sid, task_id)) {
                     fire.consumed = true;
                 }
             }
@@ -2072,5 +2081,92 @@ mod tests {
             retained_arenas(other),
             vec![r#"{"type":"custom","k":2}"#.len()]
         );
+    }
+
+    #[test]
+    fn user_scheduled_turn_fields_and_derived_fire_detection() {
+        let prefix = "x".repeat(200);
+        let full_prompt = format!("{prefix} trailing mid-turn prompt text");
+        let mid_fire_line = format!(
+            r#"{{"type":"system","uuid":"fire-mid","sessionId":"s2","timestamp":"2026-12-10T00:30:26.858Z","subtype":"scheduled_task_fire","taskId":"27eb9165","prompt":"{prefix}"}}"#
+        );
+        let mid_user_line = format!(
+            r#"{{"type":"user","uuid":"u-mid","parentUuid":"stop-1","sessionId":"s2","timestamp":"2026-12-10T00:32:13.926Z","isMeta":true,"promptSource":"system","queuePriority":"later","message":{{"content":"{full_prompt}"}}}}"#
+        );
+        let lines = [
+            r#"{"type":"system","uuid":"fire-idle","sessionId":"s1","timestamp":"2026-12-10T03:47:00.379Z","subtype":"scheduled_task_fire","taskId":"7f1befa3","cron":"47 19 9 12 *","prompt":"idle cron prompt"}"#,
+            r#"{"type":"user","uuid":"u-idle","parentUuid":"fire-idle","sessionId":"s1","timestamp":"2026-12-10T03:47:00.386Z","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"content":"idle cron prompt"}}"#,
+            r#"{"type":"user","uuid":"u-retyped","parentUuid":"u-idle","sessionId":"s1","timestamp":"2026-12-10T03:48:00.000Z","promptSource":"typed","message":{"content":"idle cron prompt"}}"#,
+            mid_fire_line.as_str(),
+            r#"{"type":"system","uuid":"stop-1","parentUuid":"fire-mid","sessionId":"s2","timestamp":"2026-12-10T00:32:13.917Z","subtype":"stop_hook_summary","hookCount":1,"hookInfos":[],"hookErrors":[],"hookAdditionalContext":[],"preventedContinuation":false,"hasOutput":false}"#,
+            mid_user_line.as_str(),
+            r#"{"type":"system","uuid":"fire-slash","sessionId":"s3","timestamp":"2026-12-10T02:40:00.701Z","subtype":"scheduled_task_fire","taskId":"07fdc67f","prompt":"/loop LOOP2-TEST: run date"}"#,
+            r#"{"type":"user","uuid":"u-slash","parentUuid":"fire-slash","sessionId":"s3","timestamp":"2026-12-10T02:40:00.752Z","promptSource":null,"queuePriority":"later","message":{"content":"<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>LOOP2-TEST: run date</command-args>"}}"#,
+            r#"{"type":"user","uuid":"u-peer","sessionId":"s4","timestamp":"2026-12-10T02:46:35.980Z","isMeta":true,"promptSource":"system","queuePriority":"later","turnOrigin":"peer","turnPromptId":"tp-peer","origin":{"kind":"peer","from":"waiter"},"message":{"content":"Another Claude session sent a message: hi"}}"#,
+            r#"{"type":"user","uuid":"u-explicit","sessionId":"s4","timestamp":"2026-12-10T02:47:00.000Z","turnOrigin":"scheduled","scheduledTaskId":"t-raw","scheduledFireId":"f-raw","wakeupSource":"schedule_wakeup","turnPromptId":"tp-raw","origin":{"kind":"scheduled-trigger"},"message":{"content":"explicit"}}"#,
+        ];
+        let raw = lines.join("\n");
+        let entries = parse_bytes(raw.as_bytes(), |e| matches!(e, Entry::User(_))).unwrap();
+        let user = |uuid: &str| {
+            entries
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::User(user) if user.meta.uuid == uuid => Some(user),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        let idle = user("u-idle");
+        assert!(idle.is_scheduled_fire);
+        assert_eq!(idle.scheduled_task_id.as_deref(), Some("7f1befa3"));
+
+        let retyped = user("u-retyped");
+        assert!(!retyped.is_scheduled_fire);
+        assert_eq!(retyped.scheduled_task_id, None);
+
+        let mid = user("u-mid");
+        assert!(mid.is_scheduled_fire);
+        assert_eq!(mid.scheduled_task_id.as_deref(), Some("27eb9165"));
+
+        let slash = user("u-slash");
+        assert!(slash.is_scheduled_fire);
+        assert_eq!(slash.prompt_source, None);
+        assert_eq!(slash.scheduled_task_id.as_deref(), Some("07fdc67f"));
+
+        let peer = user("u-peer");
+        assert!(!peer.is_scheduled_fire);
+        assert_eq!(peer.turn_origin.as_deref(), Some("peer"));
+        assert_eq!(peer.turn_prompt_id.as_deref(), Some("tp-peer"));
+        assert_eq!(peer.queue_priority.as_deref(), Some("later"));
+        assert_eq!(
+            peer.origin.as_ref().and_then(|o| field_str(o, "from")),
+            Some("waiter")
+        );
+
+        let explicit = user("u-explicit");
+        assert!(explicit.is_scheduled_fire);
+        assert_eq!(explicit.turn_origin.as_deref(), Some("scheduled"));
+        assert_eq!(explicit.scheduled_task_id.as_deref(), Some("t-raw"));
+        assert_eq!(explicit.scheduled_fire_id.as_deref(), Some("f-raw"));
+        assert_eq!(explicit.wakeup_source.as_deref(), Some("schedule_wakeup"));
+        assert_eq!(explicit.turn_prompt_id.as_deref(), Some("tp-raw"));
+        assert_eq!(
+            explicit.origin.as_ref().and_then(|o| field_str(o, "kind")),
+            Some("scheduled-trigger")
+        );
+    }
+
+    #[test]
+    fn user_origin_and_mcp_meta_dup_keys_stay_within_retained_bounds() {
+        let raw = format!(
+            r#"{{"type":"user",{META},"mcpMeta":{{"a":1,"a":2}},"origin":{{"kind":"peer","kind":"scheduled-trigger"}},"turnOrigin":"scheduled","scheduledTaskId":"t1","scheduledFireId":"f1","wakeupSource":"loop_wakeup","turnPromptId":"tp1","message":{{"content":"hi"}}}}"#
+        );
+        let dom = parse(&raw);
+        let arenas = retained_arenas(&raw);
+        assert!(arenas.len() <= retained_arena_bound(&dom));
+        let bound = retained_entry_bound(&dom).unwrap();
+        let charge = crate::snapshot_memory::entry_charge(&parse_entry(dom).unwrap());
+        assert!(bound >= charge.owned_capacity_bytes + charge.opaque_dom_accounted_bytes);
     }
 }
