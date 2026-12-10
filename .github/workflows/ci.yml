@@ -53,6 +53,9 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Sync (dev + judge + llm)
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: uv sync --extra dev --extra judge --extra llm
 
       - name: Check snapshot schemas
@@ -161,6 +164,9 @@ jobs:
       - name: Build wheel from source distribution
         id: sdist-wheel
         if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           git worktree add --detach "$RUNNER_TEMP/sdist-src" HEAD
           cd "$RUNNER_TEMP/sdist-src"
