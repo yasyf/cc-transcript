@@ -8,6 +8,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
     paths-ignore:
       - ".github/workflows/guides.yml"
       - ".github/workflows/docs.yml"
@@ -17,11 +18,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -142,6 +144,7 @@ jobs:
   # Also builds and checks the sdist wheel, which was the ubuntu packaging-wheel job: neither
   # shares compile work with `test`, so they share this runner and run beside it.
   core-library:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -240,7 +243,7 @@ jobs:
           cat distribution-proof.json
 
   large-root-benchmark:
-    if: contains(github.event.pull_request.labels.*.name, 'large-root-benchmark')
+    if: github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'large-root-benchmark')
     runs-on: macos-15
     timeout-minutes: 30
     steps:
