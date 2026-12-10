@@ -126,6 +126,8 @@ jobs:
         run: uvx --isolated 'capt-hook>=12.74.0' test
 
       - name: Build + smoke-test wheel in a fresh venv
+        env:
+          MATURIN_PEP517_ARGS: "--profile dev"
         run: |
           cargo build --locked --bin cc-transcript-owner
           mkdir -p cc_transcript._native.data/scripts
