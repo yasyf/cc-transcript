@@ -134,6 +134,13 @@ fn compact_entry(entry: &Entry) -> (Entry, Vec<ResultFacts>) {
                     mcp_meta: None,
                     permission_mode: None,
                     interrupted_message_id: None,
+                    turn_origin: None,
+                    scheduled_task_id: None,
+                    scheduled_fire_id: None,
+                    wakeup_source: None,
+                    origin: None,
+                    turn_prompt_id: None,
+                    is_scheduled_fire: user.is_scheduled_fire,
                 }),
                 facts,
             )

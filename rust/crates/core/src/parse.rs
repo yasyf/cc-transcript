@@ -565,6 +565,8 @@ pub(crate) fn parse_entry_retained(
                 tool_denial_kind,
                 retained,
             )?;
+            let turn_origin = field_str(&data, "turnOrigin").map(str::to_string);
+            let is_scheduled_fire = turn_origin.as_deref() == Some("scheduled");
             return Ok(Entry::User(UserEntry {
                 meta: parse_meta(&data)?,
                 content,
@@ -579,6 +581,15 @@ pub(crate) fn parse_entry_retained(
                 permission_mode: field_str(&data, "permissionMode").map(str::to_string),
                 interrupted_message_id: field_str(&data, "interruptedMessageId")
                     .map(str::to_string),
+                turn_origin,
+                scheduled_task_id: truthy_str(&data, "scheduledTaskId").map(str::to_string),
+                scheduled_fire_id: field_str(&data, "scheduledFireId").map(str::to_string),
+                wakeup_source: field_str(&data, "wakeupSource").map(str::to_string),
+                origin: field(&data, "origin")
+                    .filter(|value| !value.is_null())
+                    .map(|value| retained.normalized(value)),
+                turn_prompt_id: field_str(&data, "turnPromptId").map(str::to_string),
+                is_scheduled_fire,
             }));
         }
         "assistant" => {
@@ -1099,6 +1110,12 @@ pub(crate) fn retained_entry_bound(data: &Value) -> Option<usize> {
                 normalized_bound(field(data, "mcpMeta"))?,
                 str_len(data, "permissionMode"),
                 str_len(data, "interruptedMessageId"),
+                str_len(data, "turnOrigin"),
+                truthy_len(data, "scheduledTaskId"),
+                str_len(data, "scheduledFireId"),
+                str_len(data, "wakeupSource"),
+                normalized_bound(field(data, "origin").filter(|value| !value.is_null()))?,
+                str_len(data, "turnPromptId"),
             ])
         }
         "assistant" => {
@@ -1150,6 +1167,7 @@ pub(crate) fn retained_arena_bound(data: &Value) -> usize {
             .and_then(|message| field(message, "content"))
             .and_then(JsonContainerTrait::as_array)
             .map_or(0, |blocks| blocks.len()),
+        "user" => 2,
         "system" | "mode" | "permission-mode" => 0,
         _ => 1,
     }
@@ -1182,6 +1200,188 @@ pub(crate) fn entry_from_dom<F: Fn(&Entry) -> bool>(
     Ok(keep(&entry).then_some(entry))
 }
 
+const SCHEDULED_FIRE_PROMPT_PREFIX_CHARS: usize = 200;
+
+struct PendingScheduledFire {
+    uuid: String,
+    session_id: String,
+    task_id: Option<String>,
+    prompt: Option<String>,
+    consumed: bool,
+}
+
+impl PendingScheduledFire {
+    fn is_parent(&self, session_id: &str, parent_uuid: &str) -> bool {
+        self.session_id == session_id && self.uuid == parent_uuid
+    }
+
+    fn matches_prompt(&self, session_id: &str, user_text: &str) -> bool {
+        !self.consumed
+            && self.session_id == session_id
+            && self
+                .prompt
+                .as_deref()
+                .is_some_and(|prompt| fire_prompt_matches(prompt, user_text))
+    }
+
+    fn is_task(&self, session_id: &str, task_id: &str) -> bool {
+        !self.consumed
+            && self.session_id == session_id
+            && self.task_id.as_deref() == Some(task_id)
+    }
+}
+
+fn fire_fields(sys: &SystemEntry) -> (Option<String>, Option<String>) {
+    match &sys.detail {
+        SystemDetail::Other(raw) => (
+            truthy_str(raw, "taskId").map(str::to_string),
+            truthy_str(raw, "prompt").map(str::to_string),
+        ),
+        _ => (None, None),
+    }
+}
+
+pub(crate) fn is_scheduled_task_fire(entry: &Entry) -> bool {
+    matches!(entry, Entry::System(sys) if sys.subtype == "scheduled_task_fire")
+}
+
+pub(crate) fn scheduled_fire_task_id_len(entry: &Entry) -> Option<usize> {
+    let Entry::System(sys) = entry else {
+        return None;
+    };
+    if sys.subtype != "scheduled_task_fire" {
+        return None;
+    }
+    let len = match &sys.detail {
+        SystemDetail::Other(raw) => truthy_str(raw, "taskId").map_or(0, str::len),
+        _ => 0,
+    };
+    Some(len)
+}
+
+fn prefix_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+fn fire_prompt_matches(fire_prompt: &str, user_text: &str) -> bool {
+    if fire_prompt.is_empty() {
+        return false;
+    }
+    let fire_prefix = prefix_chars(fire_prompt, SCHEDULED_FIRE_PROMPT_PREFIX_CHARS);
+    let user_prefix = prefix_chars(user_text, SCHEDULED_FIRE_PROMPT_PREFIX_CHARS);
+    if fire_prefix == user_prefix {
+        return true;
+    }
+    fire_prompt.encode_utf16().count() >= SCHEDULED_FIRE_PROMPT_PREFIX_CHARS
+        && user_text.starts_with(fire_prompt)
+}
+
+fn parent_match_consumes(fire_prompt: Option<&str>, user_text: &str) -> bool {
+    match fire_prompt {
+        None => true,
+        Some(prompt) => {
+            fire_prompt_matches(prompt, user_text)
+                || prompt.starts_with('/')
+                || prompt.starts_with("<<")
+        }
+    }
+}
+
+pub(crate) struct ScheduledFireTracker {
+    fires: Vec<PendingScheduledFire>,
+}
+
+impl ScheduledFireTracker {
+    pub(crate) fn new() -> Self {
+        Self { fires: Vec::new() }
+    }
+
+    pub(crate) fn observe(&mut self, entry: &Entry) {
+        match entry {
+            Entry::System(sys) if sys.subtype == "scheduled_task_fire" => {
+                let (task_id, prompt) = fire_fields(sys);
+                self.fires.push(PendingScheduledFire {
+                    uuid: sys.meta.uuid.clone(),
+                    session_id: sys.meta.session_id.clone(),
+                    task_id,
+                    prompt,
+                    consumed: false,
+                });
+            }
+            Entry::User(user) => {
+                let _ = self.match_user(user);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn resolve_user(&mut self, user: &mut UserEntry) {
+        let (matched, fire_task_id) = self.match_user(user);
+        if matched {
+            user.is_scheduled_fire = true;
+            if user.scheduled_task_id.is_none() {
+                user.scheduled_task_id = fire_task_id;
+            }
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, entry: &mut Entry) {
+        match entry {
+            Entry::System(sys) if sys.subtype == "scheduled_task_fire" => {
+                let (task_id, prompt) = fire_fields(sys);
+                self.fires.push(PendingScheduledFire {
+                    uuid: sys.meta.uuid.clone(),
+                    session_id: sys.meta.session_id.clone(),
+                    task_id,
+                    prompt,
+                    consumed: false,
+                });
+            }
+            Entry::User(user) => self.resolve_user(user),
+            _ => {}
+        }
+    }
+
+    fn match_user(&mut self, user: &UserEntry) -> (bool, Option<String>) {
+        let sid = user.meta.session_id.as_str();
+        let text = user.content.text();
+        if let Some(parent) = user.meta.parent_uuid.as_deref() {
+            if let Some(fire) = self.fires.iter_mut().rev().find(|f| f.is_parent(sid, parent)) {
+                if !fire.consumed && parent_match_consumes(fire.prompt.as_deref(), &text) {
+                    fire.consumed = true;
+                }
+                return (true, fire.task_id.clone());
+            }
+        }
+
+        if let Some(fire) = self.fires.iter_mut().find(|f| f.matches_prompt(sid, &text)) {
+            fire.consumed = true;
+            return (true, fire.task_id.clone());
+        }
+
+        if user.turn_origin.as_deref() == Some("scheduled") {
+            if let Some(task_id) = user.scheduled_task_id.as_deref() {
+                if let Some(fire) = self.fires.iter_mut().find(|f| f.is_task(sid, task_id)) {
+                    fire.consumed = true;
+                }
+            }
+            return (true, None);
+        }
+
+        (false, None)
+    }
+}
+
+pub(crate) fn resolve_scheduled_fires(entries: &mut [Entry]) {
+    let mut tracker = ScheduledFireTracker::new();
+    for entry in entries {
+        tracker.resolve(entry);
+    }
+}
+
 pub(crate) fn parse_line<F: Fn(&Entry) -> bool>(
     line: &[u8],
     lines: &mut Vec<Entry>,
@@ -1197,15 +1397,35 @@ pub(crate) fn parse_line<F: Fn(&Entry) -> bool>(
     Ok(())
 }
 
+fn parse_line_tracked<F: Fn(&Entry) -> bool>(
+    line: &[u8],
+    lines: &mut Vec<Entry>,
+    tracker: &mut ScheduledFireTracker,
+    keep: &F,
+) -> Result<(), ParseError> {
+    if let Some(mut entry) = parse_line_dom(line)
+        .map(|value| entry_from_dom(value, &mut Retained::default(), &|_| true))
+        .transpose()?
+        .flatten()
+    {
+        tracker.resolve(&mut entry);
+        if keep(&entry) {
+            lines.push(entry);
+        }
+    }
+    Ok(())
+}
+
 pub fn parse_bytes<F: Fn(&Entry) -> bool>(bytes: &[u8], keep: F) -> Result<Vec<Entry>, ParseError> {
     let mut lines: Vec<Entry> = Vec::with_capacity(bytes.len() / AVG_LINE_BYTES + 1);
+    let mut tracker = ScheduledFireTracker::new();
     let mut start = 0usize;
     for pos in memchr_iter(b'\n', bytes) {
-        parse_line(&bytes[start..pos], &mut lines, &keep)?;
+        parse_line_tracked(&bytes[start..pos], &mut lines, &mut tracker, &keep)?;
         start = pos + 1;
     }
     if start < bytes.len() {
-        parse_line(&bytes[start..], &mut lines, &keep)?;
+        parse_line_tracked(&bytes[start..], &mut lines, &mut tracker, &keep)?;
     }
     Ok(lines)
 }
@@ -1861,5 +2081,92 @@ mod tests {
             retained_arenas(other),
             vec![r#"{"type":"custom","k":2}"#.len()]
         );
+    }
+
+    #[test]
+    fn user_scheduled_turn_fields_and_derived_fire_detection() {
+        let prefix = "x".repeat(200);
+        let full_prompt = format!("{prefix} trailing mid-turn prompt text");
+        let mid_fire_line = format!(
+            r#"{{"type":"system","uuid":"fire-mid","sessionId":"s2","timestamp":"2026-12-10T00:30:26.858Z","subtype":"scheduled_task_fire","taskId":"27eb9165","prompt":"{prefix}"}}"#
+        );
+        let mid_user_line = format!(
+            r#"{{"type":"user","uuid":"u-mid","parentUuid":"stop-1","sessionId":"s2","timestamp":"2026-12-10T00:32:13.926Z","isMeta":true,"promptSource":"system","queuePriority":"later","message":{{"content":"{full_prompt}"}}}}"#
+        );
+        let lines = [
+            r#"{"type":"system","uuid":"fire-idle","sessionId":"s1","timestamp":"2026-12-10T03:47:00.379Z","subtype":"scheduled_task_fire","taskId":"7f1befa3","cron":"47 19 9 12 *","prompt":"idle cron prompt"}"#,
+            r#"{"type":"user","uuid":"u-idle","parentUuid":"fire-idle","sessionId":"s1","timestamp":"2026-12-10T03:47:00.386Z","isMeta":true,"promptSource":"system","queuePriority":"later","message":{"content":"idle cron prompt"}}"#,
+            r#"{"type":"user","uuid":"u-retyped","parentUuid":"u-idle","sessionId":"s1","timestamp":"2026-12-10T03:48:00.000Z","promptSource":"typed","message":{"content":"idle cron prompt"}}"#,
+            mid_fire_line.as_str(),
+            r#"{"type":"system","uuid":"stop-1","parentUuid":"fire-mid","sessionId":"s2","timestamp":"2026-12-10T00:32:13.917Z","subtype":"stop_hook_summary","hookCount":1,"hookInfos":[],"hookErrors":[],"hookAdditionalContext":[],"preventedContinuation":false,"hasOutput":false}"#,
+            mid_user_line.as_str(),
+            r#"{"type":"system","uuid":"fire-slash","sessionId":"s3","timestamp":"2026-12-10T02:40:00.701Z","subtype":"scheduled_task_fire","taskId":"07fdc67f","prompt":"/loop LOOP2-TEST: run date"}"#,
+            r#"{"type":"user","uuid":"u-slash","parentUuid":"fire-slash","sessionId":"s3","timestamp":"2026-12-10T02:40:00.752Z","promptSource":null,"queuePriority":"later","message":{"content":"<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>LOOP2-TEST: run date</command-args>"}}"#,
+            r#"{"type":"user","uuid":"u-peer","sessionId":"s4","timestamp":"2026-12-10T02:46:35.980Z","isMeta":true,"promptSource":"system","queuePriority":"later","turnOrigin":"peer","turnPromptId":"tp-peer","origin":{"kind":"peer","from":"waiter"},"message":{"content":"Another Claude session sent a message: hi"}}"#,
+            r#"{"type":"user","uuid":"u-explicit","sessionId":"s4","timestamp":"2026-12-10T02:47:00.000Z","turnOrigin":"scheduled","scheduledTaskId":"t-raw","scheduledFireId":"f-raw","wakeupSource":"schedule_wakeup","turnPromptId":"tp-raw","origin":{"kind":"scheduled-trigger"},"message":{"content":"explicit"}}"#,
+        ];
+        let raw = lines.join("\n");
+        let entries = parse_bytes(raw.as_bytes(), |e| matches!(e, Entry::User(_))).unwrap();
+        let user = |uuid: &str| {
+            entries
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::User(user) if user.meta.uuid == uuid => Some(user),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        let idle = user("u-idle");
+        assert!(idle.is_scheduled_fire);
+        assert_eq!(idle.scheduled_task_id.as_deref(), Some("7f1befa3"));
+
+        let retyped = user("u-retyped");
+        assert!(!retyped.is_scheduled_fire);
+        assert_eq!(retyped.scheduled_task_id, None);
+
+        let mid = user("u-mid");
+        assert!(mid.is_scheduled_fire);
+        assert_eq!(mid.scheduled_task_id.as_deref(), Some("27eb9165"));
+
+        let slash = user("u-slash");
+        assert!(slash.is_scheduled_fire);
+        assert_eq!(slash.prompt_source, None);
+        assert_eq!(slash.scheduled_task_id.as_deref(), Some("07fdc67f"));
+
+        let peer = user("u-peer");
+        assert!(!peer.is_scheduled_fire);
+        assert_eq!(peer.turn_origin.as_deref(), Some("peer"));
+        assert_eq!(peer.turn_prompt_id.as_deref(), Some("tp-peer"));
+        assert_eq!(peer.queue_priority.as_deref(), Some("later"));
+        assert_eq!(
+            peer.origin.as_ref().and_then(|o| field_str(o, "from")),
+            Some("waiter")
+        );
+
+        let explicit = user("u-explicit");
+        assert!(explicit.is_scheduled_fire);
+        assert_eq!(explicit.turn_origin.as_deref(), Some("scheduled"));
+        assert_eq!(explicit.scheduled_task_id.as_deref(), Some("t-raw"));
+        assert_eq!(explicit.scheduled_fire_id.as_deref(), Some("f-raw"));
+        assert_eq!(explicit.wakeup_source.as_deref(), Some("schedule_wakeup"));
+        assert_eq!(explicit.turn_prompt_id.as_deref(), Some("tp-raw"));
+        assert_eq!(
+            explicit.origin.as_ref().and_then(|o| field_str(o, "kind")),
+            Some("scheduled-trigger")
+        );
+    }
+
+    #[test]
+    fn user_origin_and_mcp_meta_dup_keys_stay_within_retained_bounds() {
+        let raw = format!(
+            r#"{{"type":"user",{META},"mcpMeta":{{"a":1,"a":2}},"origin":{{"kind":"peer","kind":"scheduled-trigger"}},"turnOrigin":"scheduled","scheduledTaskId":"t1","scheduledFireId":"f1","wakeupSource":"loop_wakeup","turnPromptId":"tp1","message":{{"content":"hi"}}}}"#
+        );
+        let dom = parse(&raw);
+        let arenas = retained_arenas(&raw);
+        assert!(arenas.len() <= retained_arena_bound(&dom));
+        let bound = retained_entry_bound(&dom).unwrap();
+        let charge = crate::snapshot_memory::entry_charge(&parse_entry(dom).unwrap());
+        assert!(bound >= charge.owned_capacity_bytes + charge.opaque_dom_accounted_bytes);
     }
 }

@@ -195,6 +195,13 @@ pub struct UserEntry {
     pub mcp_meta: Option<Value>,
     pub permission_mode: Option<String>,
     pub interrupted_message_id: Option<String>,
+    pub turn_origin: Option<String>,
+    pub scheduled_task_id: Option<String>,
+    pub scheduled_fire_id: Option<String>,
+    pub wakeup_source: Option<String>,
+    pub origin: Option<Value>,
+    pub turn_prompt_id: Option<String>,
+    pub is_scheduled_fire: bool,
 }
 
 impl UserEntry {

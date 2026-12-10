@@ -11,7 +11,7 @@ use crate::snapshot::{SnapshotError, Status};
 use crate::toolcall::ToolCall;
 use crate::types::{Entry, ToolResultBlock};
 
-pub const EVENT_CODEC: &str = "cc-transcript.native-entry/1";
+pub const EVENT_CODEC: &str = "cc-transcript.native-entry/2";
 pub const TOOL_CODEC: &str = "cc-transcript.native-tool-use/1";
 pub const TURN_CODEC: &str = "cc-transcript.native-turn/1";
 pub const MAX_RECORDS: usize = 256;

@@ -39,7 +39,7 @@ use crate::types::Entry;
 use crate::types::SYNTHETIC_MODEL;
 
 pub const SCHEMA: &str = "cc-transcript.snapshot/1";
-pub const PARSER_VERSION: &str = "cc-transcript.snapshot/1";
+pub const PARSER_VERSION: &str = "cc-transcript.snapshot/2";
 pub const MAX_REPLY_BYTES: usize = 1_044_480;
 pub(crate) const MAX_DATA_BYTES: usize = MAX_REPLY_BYTES - 2048;
 const FILESYSTEM_PATH_BYTES: usize = 2 * (libc::PATH_MAX as usize + size_of::<libc::dirent>());
@@ -307,6 +307,8 @@ pub struct EntryChunk {
     pub entry_charges: Vec<MemoryCharge>,
     pub user_count: usize,
     pub sidechain_user_count: usize,
+    pub scheduled_fire_count: usize,
+    pub max_scheduled_fire_task_id_len: usize,
 }
 
 impl EntryChunk {
@@ -340,6 +342,8 @@ impl EntryChunk {
             entry_charges,
             user_count: self.user_count,
             sidechain_user_count: self.sidechain_user_count,
+            scheduled_fire_count: self.scheduled_fire_count,
+            max_scheduled_fire_task_id_len: self.max_scheduled_fire_task_id_len,
         }
     }
 
@@ -371,6 +375,14 @@ impl EntryChunk {
             .iter()
             .filter(|entry| matches!(entry,Entry::User(user) if user.meta.is_sidechain))
             .count();
+        let mut scheduled_fire_count = 0usize;
+        let mut max_scheduled_fire_task_id_len = 0usize;
+        for entry in &entries {
+            if let Some(len) = crate::parse::scheduled_fire_task_id_len(entry) {
+                scheduled_fire_count += 1;
+                max_scheduled_fire_task_id_len = max_scheduled_fire_task_id_len.max(len);
+            }
+        }
         Self {
             ledger: LedgerHook::default(),
             entries: Arc::new(ChunkRows::retaining(entries, arenas)),
@@ -379,6 +391,8 @@ impl EntryChunk {
             entry_charges,
             user_count,
             sidechain_user_count,
+            scheduled_fire_count,
+            max_scheduled_fire_task_id_len,
         }
     }
 }
@@ -8655,6 +8669,12 @@ impl NativeStore {
                 "source changed while reading",
             ));
         }
+        let mut tracker = crate::parse::ScheduledFireTracker::new();
+        for (_, entries) in lines.iter_mut().rev() {
+            for entry in entries {
+                tracker.resolve(entry);
+            }
+        }
         let response = Self::tail_data(&lines, stamp, count, output_limit, exhausted)?;
         drop(pending);
         if let Some(source) = source {
@@ -9686,6 +9706,40 @@ impl NativeStore {
                 .sum::<usize>()
     }
 
+    fn max_prior_fire_task_id_len(chunks: &[Arc<EntryChunk>], entries: &[Entry]) -> usize {
+        chunks
+            .iter()
+            .map(|chunk| chunk.max_scheduled_fire_task_id_len)
+            .chain(entries.iter().filter_map(crate::parse::scheduled_fire_task_id_len))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn resolve_user_scheduled_fire(
+        chunks: &[Arc<EntryChunk>],
+        entries: &[Entry],
+        user: &mut crate::types::UserEntry,
+    ) {
+        let has_prior_fire = chunks.iter().any(|chunk| chunk.scheduled_fire_count > 0)
+            || entries.iter().any(crate::parse::is_scheduled_task_fire);
+        if !has_prior_fire {
+            return;
+        }
+        let first_fire_chunk = chunks.iter().position(|chunk| chunk.scheduled_fire_count > 0);
+        let mut tracker = crate::parse::ScheduledFireTracker::new();
+        if let Some(start) = first_fire_chunk {
+            for chunk in &chunks[start..] {
+                for prior in chunk.entries.iter() {
+                    tracker.observe(prior);
+                }
+            }
+        }
+        for prior in entries {
+            tracker.observe(prior);
+        }
+        tracker.resolve_user(user);
+    }
+
     fn decoded_line_bound(
         entries: &Vec<Entry>,
         arenas: &Vec<(usize, SourceArena)>,
@@ -9706,9 +9760,17 @@ impl NativeStore {
         } else {
             0
         };
+        let fire_task_id = if crate::value::field_str(dom, "type") == Some("user")
+            && crate::parse::truthy_str(dom, "scheduledTaskId").is_none()
+        {
+            Self::max_prior_fire_task_id_len(chunks, entries)
+        } else {
+            0
+        };
         [
             chunk,
             session,
+            fire_task_id,
             vec_growth(entries, 1),
             size_of::<MemoryCharge>(),
             fence_growth,
@@ -9789,8 +9851,11 @@ impl NativeStore {
         self.before_decode("entry");
         let root = dom.clone();
         let mut retained = crate::parse::Retained::default();
-        let entry = crate::parse::entry_from_dom(dom, &mut retained, &|_| true)
+        let mut entry = crate::parse::entry_from_dom(dom, &mut retained, &|_| true)
             .map_err(|error| SnapshotError::new(Status::ParseError, format!("{error:?}")))?;
+        if let Some(Entry::User(user)) = &mut entry {
+            Self::resolve_user_scheduled_fire(chunks, entries, user);
+        }
         let fresh = if entry.is_some() {
             retained.arenas(root, line.len())
         } else {

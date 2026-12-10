@@ -177,6 +177,13 @@ struct_charge!(UserEntry {
     mcp_meta,
     permission_mode,
     interrupted_message_id,
+    turn_origin,
+    scheduled_task_id,
+    scheduled_fire_id,
+    wakeup_source,
+    origin,
+    turn_prompt_id,
+    is_scheduled_fire,
 });
 struct_charge!(AssistantEntry {
     meta,

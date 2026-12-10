@@ -137,6 +137,7 @@ impl NativeStore {
                 *position = count - 1 - *position;
             }
         }
+        crate::parse::resolve_scheduled_fires(&mut entries);
         let registry = str_field(context, "registry_generation")?;
         let session_id = match entries.iter().find_map(Entry::meta) {
             Some(meta) => Cow::Borrowed(meta.session_id.as_str()),

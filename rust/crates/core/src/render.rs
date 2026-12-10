@@ -2354,6 +2354,13 @@ pub fn event_json(index: usize, event: &Entry) -> Json {
             ("mcp_meta", opt_value(&u.mcp_meta)),
             ("permission_mode", opt_str(&u.permission_mode)),
             ("interrupted_message_id", opt_str(&u.interrupted_message_id)),
+            ("turn_origin", opt_str(&u.turn_origin)),
+            ("scheduled_task_id", opt_str(&u.scheduled_task_id)),
+            ("scheduled_fire_id", opt_str(&u.scheduled_fire_id)),
+            ("wakeup_source", opt_str(&u.wakeup_source)),
+            ("origin", opt_value(&u.origin)),
+            ("turn_prompt_id", opt_str(&u.turn_prompt_id)),
+            ("is_scheduled_fire", Json::Bool(u.is_scheduled_fire)),
         ]),
         Entry::Assistant(a) => pairs.extend(vec![
             ("meta", meta_json(&a.meta)),
