@@ -8,14 +8,22 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
+    paths-ignore:
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/docs.yml"
+      - ".github/workflows/macos.yml"
+      - ".github/workflows/release-pypi.yml"
+      - ".github/workflows/autobump.yml"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -47,6 +55,9 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Sync (dev + judge + llm)
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: uv sync --extra dev --extra judge --extra llm
 
       - name: Check snapshot schemas
@@ -117,6 +128,8 @@ jobs:
         run: uvx --isolated 'capt-hook>=12.74.0' test
 
       - name: Build + smoke-test wheel in a fresh venv
+        env:
+          MATURIN_PEP517_ARGS: "--profile dev"
         run: |
           cargo build --locked --bin cc-transcript-owner
           mkdir -p cc_transcript._native.data/scripts
@@ -131,6 +144,7 @@ jobs:
   # Also builds and checks the sdist wheel, which was the ubuntu packaging-wheel job: neither
   # shares compile work with `test`, so they share this runner and run beside it.
   core-library:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -155,6 +169,9 @@ jobs:
       - name: Build wheel from source distribution
         id: sdist-wheel
         if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           git worktree add --detach "$RUNNER_TEMP/sdist-src" HEAD
           cd "$RUNNER_TEMP/sdist-src"
@@ -226,7 +243,7 @@ jobs:
           cat distribution-proof.json
 
   large-root-benchmark:
-    if: contains(github.event.pull_request.labels.*.name, 'large-root-benchmark')
+    if: github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'large-root-benchmark')
     runs-on: macos-15
     timeout-minutes: 30
     steps:
