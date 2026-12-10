@@ -46,6 +46,22 @@ fn envelope_hash(py: Python<'_>, r: &EventRef) -> PyResult<isize> {
 ///         turn this interruption cut short, or None. Set from the raw
 ///         ``interruptedMessageId`` field; it names the interrupted assistant's
 ///         API message, not a transcript event uuid.
+///     turn_origin: The raw ``turnOrigin`` field recorded on the user row, e.g.
+///         ``scheduled`` or ``peer``, or None.
+///     scheduled_task_id: The scheduled task id from the row's raw
+///         ``scheduledTaskId`` field or the matched ``scheduled_task_fire``
+///         system row's ``taskId``, or None.
+///     scheduled_fire_id: The raw ``scheduledFireId`` field recorded on the user
+///         row, or None.
+///     wakeup_source: The raw ``wakeupSource`` field recorded on the user row, or
+///         None.
+///     origin: The verbatim ``origin`` payload recorded on the user row, or None.
+///     turn_prompt_id: The raw ``turnPromptId`` field recorded on the user row, or
+///         None.
+///     is_scheduled_fire: Whether this turn is a scheduled task or wakeup fire,
+///         derived from ``turnOrigin == "scheduled"``, a ``scheduled_task_fire``
+///         parent row, or an earlier unconsumed ``scheduled_task_fire`` row in the
+///         same session whose 200-char prompt prefix matches this row's text.
 #[pyo3_stub_gen::derive::gen_stub_pyclass]
 #[pyclass(name = "UserEvent", module = "cc_transcript.models", frozen)]
 pub(crate) struct UserEventView {
@@ -142,6 +158,45 @@ impl UserEventView {
         Ok(self.r.user().interrupted_message_id.clone())
     }
 
+    #[getter]
+    fn turn_origin(&self, _py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.r.user().turn_origin.clone())
+    }
+
+    #[getter]
+    fn scheduled_task_id(&self, _py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.r.user().scheduled_task_id.clone())
+    }
+
+    #[getter]
+    fn scheduled_fire_id(&self, _py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.r.user().scheduled_fire_id.clone())
+    }
+
+    #[getter]
+    fn wakeup_source(&self, _py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.r.user().wakeup_source.clone())
+    }
+
+    #[getter]
+    #[gen_stub(override_return_type(
+        type_repr = "collections.abc.Mapping[str, typing.Any] | str | None",
+        imports = ("collections.abc", "typing")
+    ))]
+    fn origin<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        opt_json(py, self.r.user().origin.as_ref())
+    }
+
+    #[getter]
+    fn turn_prompt_id(&self, _py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.r.user().turn_prompt_id.clone())
+    }
+
+    #[getter]
+    fn is_scheduled_fire(&self, _py: Python<'_>) -> PyResult<bool> {
+        Ok(self.r.user().is_scheduled_fire)
+    }
+
     fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
         envelope_hash(py, &self.r)
     }
@@ -165,6 +220,13 @@ view_dunders!(
         mcp_meta,
         permission_mode,
         interrupted_message_id,
+        turn_origin,
+        scheduled_task_id,
+        scheduled_fire_id,
+        wakeup_source,
+        origin,
+        turn_prompt_id,
+        is_scheduled_fire,
     ],
     hash = manual
 );

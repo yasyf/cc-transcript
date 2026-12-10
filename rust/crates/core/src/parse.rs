@@ -565,6 +565,8 @@ pub(crate) fn parse_entry_retained(
                 tool_denial_kind,
                 retained,
             )?;
+            let turn_origin = field_str(&data, "turnOrigin").map(str::to_string);
+            let is_scheduled_fire = turn_origin.as_deref() == Some("scheduled");
             return Ok(Entry::User(UserEntry {
                 meta: parse_meta(&data)?,
                 content,
@@ -579,6 +581,15 @@ pub(crate) fn parse_entry_retained(
                 permission_mode: field_str(&data, "permissionMode").map(str::to_string),
                 interrupted_message_id: field_str(&data, "interruptedMessageId")
                     .map(str::to_string),
+                turn_origin,
+                scheduled_task_id: truthy_str(&data, "scheduledTaskId").map(str::to_string),
+                scheduled_fire_id: field_str(&data, "scheduledFireId").map(str::to_string),
+                wakeup_source: field_str(&data, "wakeupSource").map(str::to_string),
+                origin: field(&data, "origin")
+                    .filter(|value| !value.is_null())
+                    .map(|value| retained.normalized(value)),
+                turn_prompt_id: field_str(&data, "turnPromptId").map(str::to_string),
+                is_scheduled_fire,
             }));
         }
         "assistant" => {
@@ -1099,6 +1110,12 @@ pub(crate) fn retained_entry_bound(data: &Value) -> Option<usize> {
                 normalized_bound(field(data, "mcpMeta"))?,
                 str_len(data, "permissionMode"),
                 str_len(data, "interruptedMessageId"),
+                str_len(data, "turnOrigin"),
+                truthy_len(data, "scheduledTaskId"),
+                str_len(data, "scheduledFireId"),
+                str_len(data, "wakeupSource"),
+                normalized_bound(field(data, "origin").filter(|value| !value.is_null()))?,
+                str_len(data, "turnPromptId"),
             ])
         }
         "assistant" => {
@@ -1150,6 +1167,7 @@ pub(crate) fn retained_arena_bound(data: &Value) -> usize {
             .and_then(|message| field(message, "content"))
             .and_then(JsonContainerTrait::as_array)
             .map_or(0, |blocks| blocks.len()),
+        "user" => 2,
         "system" | "mode" | "permission-mode" => 0,
         _ => 1,
     }
@@ -1182,6 +1200,179 @@ pub(crate) fn entry_from_dom<F: Fn(&Entry) -> bool>(
     Ok(keep(&entry).then_some(entry))
 }
 
+const SCHEDULED_FIRE_PROMPT_PREFIX_CHARS: usize = 200;
+
+struct PendingScheduledFire {
+    uuid: String,
+    session_id: String,
+    task_id: Option<String>,
+    prompt: Option<String>,
+    consumed: bool,
+}
+
+fn fire_fields(sys: &SystemEntry) -> (Option<String>, Option<String>) {
+    match &sys.detail {
+        SystemDetail::Other(raw) => (
+            truthy_str(raw, "taskId").map(str::to_string),
+            truthy_str(raw, "prompt").map(str::to_string),
+        ),
+        _ => (None, None),
+    }
+}
+
+pub(crate) fn is_scheduled_task_fire(entry: &Entry) -> bool {
+    matches!(entry, Entry::System(sys) if sys.subtype == "scheduled_task_fire")
+}
+
+pub(crate) fn scheduled_fire_task_id_len(entry: &Entry) -> Option<usize> {
+    let Entry::System(sys) = entry else {
+        return None;
+    };
+    if sys.subtype != "scheduled_task_fire" {
+        return None;
+    }
+    let len = match &sys.detail {
+        SystemDetail::Other(raw) => truthy_str(raw, "taskId").map_or(0, str::len),
+        _ => 0,
+    };
+    Some(len)
+}
+
+fn prefix_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+fn fire_prompt_matches(fire_prompt: &str, user_text: &str) -> bool {
+    if fire_prompt.is_empty() {
+        return false;
+    }
+    let fire_prefix = prefix_chars(fire_prompt, SCHEDULED_FIRE_PROMPT_PREFIX_CHARS);
+    let user_prefix = prefix_chars(user_text, SCHEDULED_FIRE_PROMPT_PREFIX_CHARS);
+    if fire_prefix == user_prefix {
+        return true;
+    }
+    fire_prompt.encode_utf16().count() >= SCHEDULED_FIRE_PROMPT_PREFIX_CHARS
+        && user_text.starts_with(fire_prompt)
+}
+
+fn parent_match_consumes(fire_prompt: Option<&str>, user_text: &str) -> bool {
+    match fire_prompt {
+        None => true,
+        Some(prompt) => {
+            fire_prompt_matches(prompt, user_text)
+                || prompt.starts_with('/')
+                || prompt.starts_with("<<")
+        }
+    }
+}
+
+pub(crate) struct ScheduledFireTracker {
+    fires: Vec<PendingScheduledFire>,
+}
+
+impl ScheduledFireTracker {
+    pub(crate) fn new() -> Self {
+        Self { fires: Vec::new() }
+    }
+
+    pub(crate) fn observe(&mut self, entry: &Entry) {
+        match entry {
+            Entry::System(sys) if sys.subtype == "scheduled_task_fire" => {
+                let (task_id, prompt) = fire_fields(sys);
+                self.fires.push(PendingScheduledFire {
+                    uuid: sys.meta.uuid.clone(),
+                    session_id: sys.meta.session_id.clone(),
+                    task_id,
+                    prompt,
+                    consumed: false,
+                });
+            }
+            Entry::User(user) => {
+                let _ = self.match_user(user);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn resolve_user(&mut self, user: &mut UserEntry) {
+        let (matched, fire_task_id) = self.match_user(user);
+        if matched {
+            user.is_scheduled_fire = true;
+            if user.scheduled_task_id.is_none() {
+                user.scheduled_task_id = fire_task_id;
+            }
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, entry: &mut Entry) {
+        match entry {
+            Entry::System(sys) if sys.subtype == "scheduled_task_fire" => {
+                let (task_id, prompt) = fire_fields(sys);
+                self.fires.push(PendingScheduledFire {
+                    uuid: sys.meta.uuid.clone(),
+                    session_id: sys.meta.session_id.clone(),
+                    task_id,
+                    prompt,
+                    consumed: false,
+                });
+            }
+            Entry::User(user) => self.resolve_user(user),
+            _ => {}
+        }
+    }
+
+    fn match_user(&mut self, user: &UserEntry) -> (bool, Option<String>) {
+        let text = user.content.text();
+        if let Some(parent_uuid) = user.meta.parent_uuid.as_deref() {
+            if let Some(fire) = self.fires.iter_mut().rev().find(|fire| {
+                fire.session_id == user.meta.session_id && fire.uuid == parent_uuid
+            }) {
+                if !fire.consumed && parent_match_consumes(fire.prompt.as_deref(), &text) {
+                    fire.consumed = true;
+                }
+                return (true, fire.task_id.clone());
+            }
+        }
+
+        if let Some(fire) = self.fires.iter_mut().find(|fire| {
+            !fire.consumed
+                && fire.session_id == user.meta.session_id
+                && fire
+                    .prompt
+                    .as_deref()
+                    .is_some_and(|prompt| fire_prompt_matches(prompt, &text))
+        }) {
+            fire.consumed = true;
+            return (true, fire.task_id.clone());
+        }
+
+        if user.turn_origin.as_deref() == Some("scheduled") {
+            if let Some(task_id) = user.scheduled_task_id.as_deref() {
+                if let Some(fire) = self.fires.iter_mut().find(|fire| {
+                    !fire.consumed
+                        && fire.session_id == user.meta.session_id
+                        && fire.task_id.as_deref() == Some(task_id)
+                }) {
+                    fire.consumed = true;
+                }
+            }
+            return (true, None);
+        }
+
+        (false, None)
+    }
+}
+
+pub(crate) fn resolve_scheduled_fires(entries: &mut [Entry]) {
+    let mut tracker = ScheduledFireTracker::new();
+    for entry in entries {
+        tracker.resolve(entry);
+    }
+}
+
 pub(crate) fn parse_line<F: Fn(&Entry) -> bool>(
     line: &[u8],
     lines: &mut Vec<Entry>,
@@ -1197,15 +1388,35 @@ pub(crate) fn parse_line<F: Fn(&Entry) -> bool>(
     Ok(())
 }
 
+fn parse_line_tracked<F: Fn(&Entry) -> bool>(
+    line: &[u8],
+    lines: &mut Vec<Entry>,
+    tracker: &mut ScheduledFireTracker,
+    keep: &F,
+) -> Result<(), ParseError> {
+    if let Some(mut entry) = parse_line_dom(line)
+        .map(|value| entry_from_dom(value, &mut Retained::default(), &|_| true))
+        .transpose()?
+        .flatten()
+    {
+        tracker.resolve(&mut entry);
+        if keep(&entry) {
+            lines.push(entry);
+        }
+    }
+    Ok(())
+}
+
 pub fn parse_bytes<F: Fn(&Entry) -> bool>(bytes: &[u8], keep: F) -> Result<Vec<Entry>, ParseError> {
     let mut lines: Vec<Entry> = Vec::with_capacity(bytes.len() / AVG_LINE_BYTES + 1);
+    let mut tracker = ScheduledFireTracker::new();
     let mut start = 0usize;
     for pos in memchr_iter(b'\n', bytes) {
-        parse_line(&bytes[start..pos], &mut lines, &keep)?;
+        parse_line_tracked(&bytes[start..pos], &mut lines, &mut tracker, &keep)?;
         start = pos + 1;
     }
     if start < bytes.len() {
-        parse_line(&bytes[start..], &mut lines, &keep)?;
+        parse_line_tracked(&bytes[start..], &mut lines, &mut tracker, &keep)?;
     }
     Ok(lines)
 }

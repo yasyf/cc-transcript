@@ -2232,6 +2232,22 @@ class UserEvent:
             turn this interruption cut short, or None. Set from the raw
             ``interruptedMessageId`` field; it names the interrupted assistant's
             API message, not a transcript event uuid.
+        turn_origin: The raw ``turnOrigin`` field recorded on the user row, e.g.
+            ``scheduled`` or ``peer``, or None.
+        scheduled_task_id: The scheduled task id from the row's raw
+            ``scheduledTaskId`` field or the matched ``scheduled_task_fire``
+            system row's ``taskId``, or None.
+        scheduled_fire_id: The raw ``scheduledFireId`` field recorded on the user
+            row, or None.
+        wakeup_source: The raw ``wakeupSource`` field recorded on the user row, or
+            None.
+        origin: The verbatim ``origin`` payload recorded on the user row, or None.
+        turn_prompt_id: The raw ``turnPromptId`` field recorded on the user row, or
+            None.
+        is_scheduled_fire: Whether this turn is a scheduled task or wakeup fire,
+            derived from ``turnOrigin == "scheduled"``, a ``scheduled_task_fire``
+            parent row, or an earlier unconsumed ``scheduled_task_fire`` row in the
+            same session whose 200-char prompt prefix matches this row's text.
     """
     __match_args__: typing.ClassVar[tuple[str, ...]]
     @property
@@ -2262,6 +2278,20 @@ class UserEvent:
     def permission_mode(self) -> typing.Optional[builtins.str]: ...
     @property
     def interrupted_message_id(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def turn_origin(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def scheduled_task_id(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def scheduled_fire_id(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def wakeup_source(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def origin(self) -> collections.abc.Mapping[str, typing.Any] | str | None: ...
+    @property
+    def turn_prompt_id(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def is_scheduled_fire(self) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
 
 @typing.final
