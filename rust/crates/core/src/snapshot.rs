@@ -9710,7 +9710,11 @@ impl NativeStore {
         chunks
             .iter()
             .map(|chunk| chunk.max_scheduled_fire_task_id_len)
-            .chain(entries.iter().filter_map(crate::parse::scheduled_fire_task_id_len))
+            .chain(
+                entries
+                    .iter()
+                    .filter_map(crate::parse::scheduled_fire_task_id_len),
+            )
             .max()
             .unwrap_or(0)
     }
@@ -9725,7 +9729,9 @@ impl NativeStore {
         if !has_prior_fire {
             return;
         }
-        let first_fire_chunk = chunks.iter().position(|chunk| chunk.scheduled_fire_count > 0);
+        let first_fire_chunk = chunks
+            .iter()
+            .position(|chunk| chunk.scheduled_fire_count > 0);
         let mut tracker = crate::parse::ScheduledFireTracker::new();
         if let Some(start) = first_fire_chunk {
             for chunk in &chunks[start..] {
