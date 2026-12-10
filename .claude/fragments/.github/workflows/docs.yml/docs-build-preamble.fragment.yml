@@ -3,7 +3,7 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: &docs-paths
+    paths:
       - "docs/**"
       - "cc_transcript/**"
       - "great-docs.yml"
@@ -12,7 +12,13 @@ on:
       - "uv.lock"
       - ".github/workflows/docs.yml"
   pull_request:
-    paths: *docs-paths
+    paths:
+      - "docs/**"
+      - "cc_transcript/**"
+      - "great-docs.yml"
+      - "README.md"
+      - "pyproject.toml"
+      - ".github/workflows/docs.yml"
 
 concurrency:
   group: docs-${{ github.ref }}
