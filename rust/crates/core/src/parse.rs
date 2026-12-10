@@ -1225,9 +1225,7 @@ impl PendingScheduledFire {
     }
 
     fn is_task(&self, session_id: &str, task_id: &str) -> bool {
-        !self.consumed
-            && self.session_id == session_id
-            && self.task_id.as_deref() == Some(task_id)
+        !self.consumed && self.session_id == session_id && self.task_id.as_deref() == Some(task_id)
     }
 }
 
@@ -1349,7 +1347,12 @@ impl ScheduledFireTracker {
         let sid = user.meta.session_id.as_str();
         let text = user.content.text();
         if let Some(parent) = user.meta.parent_uuid.as_deref() {
-            if let Some(fire) = self.fires.iter_mut().rev().find(|f| f.is_parent(sid, parent)) {
+            if let Some(fire) = self
+                .fires
+                .iter_mut()
+                .rev()
+                .find(|f| f.is_parent(sid, parent))
+            {
                 if !fire.consumed && parent_match_consumes(fire.prompt.as_deref(), &text) {
                     fire.consumed = true;
                 }
