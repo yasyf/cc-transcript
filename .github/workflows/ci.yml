@@ -8,6 +8,12 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/docs.yml"
+      - ".github/workflows/macos.yml"
+      - ".github/workflows/release-pypi.yml"
+      - ".github/workflows/autobump.yml"
   workflow_dispatch:
 
 concurrency:
