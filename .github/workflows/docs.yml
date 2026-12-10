@@ -4,6 +4,14 @@ name: Documentation
 on:
   push:
     branches: [main]
+    paths:
+      - "docs/**"
+      - "cc_transcript/**"
+      - "great-docs.yml"
+      - "README.md"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
