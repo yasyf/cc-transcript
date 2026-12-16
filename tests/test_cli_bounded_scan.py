@@ -156,6 +156,22 @@ def test_output_cap_cuts_an_oversized_json_event_to_a_record_that_parses(tmp_pat
     assert "shortened 1 line at event 1" in result.stderr
 
 
+def test_large_event_over_one_mib_does_not_exhaust_output_budget(tmp_path: Path) -> None:
+    body = "needle " + "x" * (1024 * 1024)
+    first = source(tmp_path / "a.jsonl", ["filler", "filler", "filler", body])
+    second = source(tmp_path / "b.jsonl", ["needle second"])
+    result = run_scan(
+        tmp_path, "needle", "--all", "--kind", "user", "--where", "text", "--json", "--max-output-bytes", "1000000000"
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert {(event["path"], event["i"], len(event["text"])) for event in events} == {
+        (str(first), 3, len(body)),
+        (str(second), 0, len("needle second")),
+    }
+
+
 def test_output_cap_counts_every_match_once_no_line_fits(tmp_path: Path) -> None:
     path = source(tmp_path / "wide.jsonl", [f"needle {index} " + "x" * 4000 for index in range(40)])
     result = run_scan(tmp_path, "needle", str(path), "--max-matches", "0", "--max-output-bytes", "2000")
