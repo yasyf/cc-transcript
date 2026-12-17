@@ -12,6 +12,7 @@ use crate::render::{haystack, haystack_bound, tool_haystack, tool_haystack_bound
 use crate::scan::{Budget, ScanBudget, StagingReservation};
 use crate::scan_projection::Projected;
 use crate::snapshot::{Cancellation, SnapshotError, Status, TranscriptSnapshot};
+use crate::snapshot_codec::{encoded_size_bounded, Bound, EventWire};
 use crate::toolcall::{expand_tool_names, with_registry, ToolRegistrySnapshot};
 use crate::types::{matches_names, ContentBlock, Entry};
 
@@ -761,10 +762,14 @@ fn preflight_render<'store>(
         );
     }
     let staging = budget.reserve_staging(bytes, cancel)?;
-    let projected = crate::snapshot_codec::encoded_size(
-        &crate::snapshot_codec::EventWire::new(index, entry),
-        budget.remaining().max_read_bytes,
-    )?;
+    let projected = encoded_size_bounded(
+        &EventWire::new(index, entry),
+        Bound::budget("event render", budget.remaining().max_read_bytes),
+    )
+    .map_err(|error| match error.status {
+        Status::OutputLimit => budget.exhaust(Budget::ReadBytes),
+        _ => error,
+    })?;
     budget.charge_projection(projected, 1, cancel)?;
     Ok(staging)
 }
