@@ -2343,11 +2343,7 @@ fn budget_capped_indexed_runs_resume_with_pending_context() {
         );
         match run {
             Ok(run) => break run,
-            Err(error) => assert!(
-                matches!(error.status, Status::Incomplete | Status::OutputLimit),
-                "{}",
-                error.reason
-            ),
+            Err(error) => assert_eq!(error.status, Status::Incomplete, "{}", error.reason),
         }
     };
     assert!(runs > 2);
