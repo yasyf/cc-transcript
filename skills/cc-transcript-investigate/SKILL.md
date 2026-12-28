@@ -30,33 +30,11 @@ Commands taking `[PATHS]…` default to `~/.claude/projects` (override with `--r
 | `grep PATTERN [PATHS]…` | Regex search over events with per-file `==` headers and raw event indexes. **Exit 1 = no match.** Stops at 20 matches by default (warns on stderr). | `--kind user\|assistant\|system\|mode\|other\|attachment` (repeatable), `--tool <name>`, `--errors`, `-i`, `-C N`, `--where text\|thinking\|tools`, `--max-matches N` (0 = uncapped), `--with-result`, `--width N`, `--uuids`, `--json` |
 | `show PATH` | One compact line per event: `index tag hh:mm:ss payload` (`*` = sidechain). Defaults to last 200 events. | `--head N`, `--tail N`, `--range A:B` (raw half-open indexes; `A:` / `:B` work), `--all`, `--kind`, `--signal`, `--no-junk`, `--errors`, `--thinking`, `--width N` (default 100, 0 = uncut), `--uuids`, `--json` |
 
-### Sweep many sessions
+For the other command groups, read [references/commands.md](references/commands.md) when the question needs one:
 
-| Command | What it does | Key flags |
-|---|---|---|
-| `corpus PATTERN [PATHS]… -o FILE` | Sweep all matching transcripts once into a deduped extract (one line per hit, `--window` chars either side). **Unlimited transcripts by default**; stderr prints scan/window/dedupe counts; stdout is empty. **Exit 1 = zero windows** (empty file still written). | `-o/--out FILE` (required), `--window N` (default 200 chars), `--where text\|thinking\|tools`, `-i`, `--project`, `--contains`, `--limit N` |
-| `grep --corpus FILE PATTERN` | Search a corpus extract verbatim, uncapped by default. **Exit 1 = no match.** Transcript/event flags (`PATHS`, `--root`, `--project`, `--contains`, `--limit`, `--all`, `--kind`, `--tool`, `--errors`, `--where`, `-C`, `--width`, `--uuids`, `--with-result`, `--json`) exit 2. | `-i`, `--max-matches N` |
-| `tools [PATHS]…` | Every tool call, one line each: time, session prefix, tool (`server/tool` for MCP), Bash command prefixes, `[denied]`/`[err]`. | `--tool <name>`, `--file <glob>`, `--since`/`--until` (RFC 3339, `YYYY-MM-DD`, or `2d`), `--json` |
-| `commands [PATHS]…` | Tally of Bash command prefixes, most frequent first. | `--json` |
-| `permissions [PATHS]…` | Denied tool uses with the user's replacement instruction. | `--json` |
-| `mcp [PATHS]…` | MCP server and tool usage summary. | `--json` |
-
-### Attribute a working-tree file
-
-| Command | What it does | Key flags |
-|---|---|---|
-| `blame PATH` | Sessions that wrote a file, newest first: last-write time, session, `main`/`worktree:<name>`, write count, tools, opening prompt. **Exit 1 = none.** | `--all-projects`, `--since`/`--until`, `--limit N`, `--json` |
-| `attribute PATH` | Classify a file: `claude:<session>`, `generated:<sessions>` (mtime inside a session with Bash activity), or `external`. | `--all-projects`, `--json` |
-
-### Live tail and integration surfaces
-
-| Command | What it does | Key flags |
-|---|---|---|
-| `watch` | Tail transcripts live, one line per newly appended event. | `--root` (repeatable), `--poll <seconds>` (default 1), `--from-start`, `--json` (NDJSON) |
-| `slice --session UUID --since T --until T` | One session window's tool calls as `cc-transcript.slice/1` JSONL (RFC 3339; `--since` inclusive, `--until` exclusive). | `--root` |
-| `scratchpad --session UUID` | Print a session's scratchpad directory (`--session` defaults to `CLAUDE_CODE_SESSION_ID`). | |
-| `digest` | Generate or verify (`--check FILE`) the tool-digest fixture corpus (test-fixture tool). | `--check FILE` |
-| `corrections add\|query\|sql` | Shared code-correction ledger (`add` requires `--session`, `--source`, `--anchor`, `--incorrect-file`; `query` filters by `--session`, `--repo`, `--digest`, `--since`, `--source`; `sql` runs raw SQL). | `corrections <cmd> --help` |
+- **Sweep many sessions** — `corpus`, `grep --corpus`, `tools`, `commands`, `permissions`, `mcp`.
+- **Attribute a working-tree file** — `blame`, `attribute`.
+- **Live tail and integration surfaces** — `watch`, `slice`, `scratchpad`, `digest`, `corrections`.
 
 ## Funnels and corpus sweeps
 
@@ -68,7 +46,7 @@ uvx cc-transcript corpus 'slop-cop' --project monorepo -o /tmp/slop-cop.corpus
 uvx cc-transcript grep --corpus /tmp/slop-cop.corpus -i 'plainify' --max-matches 5
 ```
 
-`corpus` windows the rendered haystack (text, thinking, tool I/O) rather than raw JSONL, escapes line breaks as literal `\n` (one window per line), and exact-dedupes in first-seen order — collapsing repeated `CLAUDE.md` boilerplate. To jump from a corpus window back to its transcript, lift a distinctive phrase into a structured `grep`, then `show --range` around the raw index.
+Before relying on `corpus` output, read [references/corpus.md](references/corpus.md) for how it windows and dedupes and how to jump from a window back to its transcript.
 
 > **Delegation boundary.** When delegating mining over an existing corpus file, pass subagents only the extract path and `grep --corpus` — never also hand them a raw-tree `grep` or `rg` recipe.
 
@@ -79,28 +57,7 @@ uvx cc-transcript grep --corpus /tmp/slop-cop.corpus -i 'plainify' --max-matches
 - **Stay compact; widen `--width` before `--json`.** Use `--width 300` (or `--width 0` on a tight `--range`) before reaching for full-fidelity `--json`; never `--json` a whole transcript.
 - **Watch the default caps.** `grep` stops at 20 matches (`--max-matches 0` or `corpus` for uncapped), and non-`corpus` commands scan only the newest 50 transcripts unless `--all` is passed.
 
-## Quick recipes
+## More
 
-```bash
-# Past user prompts in a session
-uvx cc-transcript show ~/.claude/projects/<project>/<session>.jsonl --kind user --signal --tail 100
-
-# Find a session and inspect around a hit
-uvx cc-transcript grep -i 'login' --kind user
-uvx cc-transcript show ~/.claude/projects/<project>/<session>.jsonl --range 130:180
-
-# Tool/command/permission patterns across all sessions
-uvx cc-transcript stats --all
-uvx cc-transcript commands --all
-uvx cc-transcript permissions --all
-
-# Debug hooks, compaction, resume, or sidechains (*-tagged in show)
-uvx cc-transcript grep 'stop_hook' --kind system -C 2
-```
-
-## Troubleshooting
-
-- **Missing subcommands or stale uvx cache** — requires `cc-transcript >= 0.9.0`; run `uvx cc-transcript@latest --help`.
-- **`0 transcripts under ~/.claude/projects` (exit 0)** — clean empty result (no recorded sessions or empty `--root`); report it rather than retrying.
-- **`grep` / `corpus` exit 1** — zero matches, not an error; loosen the pattern or widen with `--all` / `--project`.
-- **`error: unexpected argument '-U' found`** — project dir names start with `-` (e.g. `-Users-…`), which clap reads as a flag. Pass `./-Users-…`, put `--` before it, or use the absolute path `list` prints.
+- **Worked command recipes** (past prompts, inspecting around a hit, cross-session tool patterns, hook/compaction debugging): read [references/recipes.md](references/recipes.md).
+- **A command errors, exits 1, returns nothing, or a subcommand is missing:** read the Troubleshooting section of [references/recipes.md](references/recipes.md).
