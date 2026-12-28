@@ -296,6 +296,14 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "Report fixed model load by source.")]
+    Load {
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        discovery: DiscoveryOpts,
+        #[arg(long, help = "Emit load report as JSON.")]
+        json: bool,
+    },
     /// List every tool call across the matched transcripts, one compact line each.
     Tools {
         paths: Vec<PathBuf>,
@@ -646,6 +654,11 @@ fn dispatch(cmd: Cmd) -> Result<(), CliExit> {
             per_file,
             json,
         } => commands::stats::run(&paths, &discovery, per_file, json),
+        Cmd::Load {
+            paths,
+            discovery,
+            json,
+        } => commands::load::run(&paths, &discovery, json),
         Cmd::Tools {
             paths,
             discovery,
