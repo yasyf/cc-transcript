@@ -1,6 +1,6 @@
 ---
 name: cc-transcript-investigate
-description: Investigates the user's past Claude Code sessions via the cc-transcript CLI. Triggers on questions like "what did I ask Claude yesterday", "analyze my past sessions", "find the session where we fixed X", "every time I mentioned X", "how often do I interrupt", "which tools do I use most", and on debugging hooks, session resume, compaction, sidechains, or token blowups from transcript evidence. Rule, never read a raw .jsonl transcript directly — use list, stats, grep, then show; for a sweep across many sessions, corpus then grep --corpus.
+description: Reads past sessions via cc-transcript for "what did I ask Claude yesterday", "analyze my past sessions", "find the session where we fixed X", "every time I mentioned X", "how often do I interrupt", "which tools do I use most", debugging hooks, session resume, compaction, sidechains, token blowups.
 allowed-tools: Bash(uvx cc-transcript:*), Bash(uvx cc-transcript@latest:*)
 ---
 
