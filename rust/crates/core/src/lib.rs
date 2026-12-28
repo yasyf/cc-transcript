@@ -24,6 +24,7 @@ pub mod filter;
 pub mod gateway;
 pub mod ids;
 pub mod judge;
+pub mod load;
 pub mod mining;
 pub mod notifications;
 pub mod parse;

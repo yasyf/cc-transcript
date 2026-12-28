@@ -5,6 +5,7 @@ pub mod digest;
 pub mod facts;
 pub mod grep;
 pub mod list;
+pub mod load;
 pub mod scratchpad;
 pub mod show;
 pub mod slice;

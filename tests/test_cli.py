@@ -51,6 +51,7 @@ def test_help_lists_all_commands() -> None:
         "grep",
         "corpus",
         "stats",
+        "load",
         "slice",
         "scratchpad",
         "digest",
