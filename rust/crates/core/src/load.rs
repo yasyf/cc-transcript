@@ -389,7 +389,7 @@ fn record_hook(
         return;
     }
     let label = hook_label(record, attachment);
-    if is_session_start_hook(attachment) {
+    if is_session_start_hook(attachment) && !is_resume_hook(attachment) {
         let source = format!("hook:{label}");
         add_epoch(load, in_start, &source, bytes);
     } else {
@@ -400,6 +400,10 @@ fn record_hook(
 fn is_session_start_hook(att: &Value) -> bool {
     field_str(att, "hookEvent") == Some("SessionStart")
         || field_str(att, "hookName").is_some_and(|name| name.starts_with("SessionStart"))
+}
+
+fn is_resume_hook(att: &Value) -> bool {
+    field_str(att, "hookName").is_some_and(|name| name.ends_with(":resume"))
 }
 
 fn hook_label(record: &Value, att: &Value) -> String {
@@ -695,6 +699,21 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    #[test]
+    fn resume_session_start_hook_is_per_turn_not_start() {
+        let fixture = concat!(
+            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart:startup","hookEvent":"SessionStart","content":["aaaa"]}}"#,
+            "\n",
+            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart:resume","hookEvent":"SessionStart","content":["bbbbbbbb"]}}"#,
+            "\n",
+        );
+        let load = scan_reader(Cursor::new(fixture.as_bytes())).unwrap();
+
+        assert_eq!(load.starts, 1);
+        assert_eq!(load.start["hook:SessionStart:startup"].bytes, 4);
+        assert_eq!(load.per_turn["SessionStart:resume"].bytes, 8);
+    }
 
     #[test]
     fn scans_start_compaction_per_skill_and_per_turn_hooks() {
