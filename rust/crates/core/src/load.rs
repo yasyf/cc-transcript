@@ -26,6 +26,7 @@ pub struct TranscriptLoad {
     pub start: BTreeMap<String, SourceLoad>,
     pub compaction: BTreeMap<String, SourceLoad>,
     pub per_turn: BTreeMap<String, SourceLoad>,
+    resumed: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -229,6 +230,12 @@ fn scan_attachment_line(trimmed: &[u8], load: &mut TranscriptLoad, saw_snapshot:
     let Some(att_type) = att_type.as_ref().and_then(JsonValueTrait::as_str) else {
         return;
     };
+    if let Some(source) = sonic_rs::get_from_slice(trimmed, &["attachment", "hookName"])
+        .ok()
+        .and_then(|name| name.as_str().and_then(|n| n.strip_prefix("SessionStart:")).map(|s| s == "resume"))
+    {
+        load.resumed = source;
+    }
     if matches!(
         att_type,
         "queued_command"
@@ -389,7 +396,7 @@ fn record_hook(
         return;
     }
     let label = hook_label(record, attachment);
-    if is_session_start_hook(attachment) && !is_resume_hook(attachment) {
+    if is_session_start_hook(attachment) && !load.resumed {
         let source = format!("hook:{label}");
         add_epoch(load, in_start, &source, bytes);
     } else {
@@ -400,10 +407,6 @@ fn record_hook(
 fn is_session_start_hook(att: &Value) -> bool {
     field_str(att, "hookEvent") == Some("SessionStart")
         || field_str(att, "hookName").is_some_and(|name| name.starts_with("SessionStart"))
-}
-
-fn is_resume_hook(att: &Value) -> bool {
-    field_str(att, "hookName").is_some_and(|name| name.ends_with(":resume"))
 }
 
 fn hook_label(record: &Value, att: &Value) -> String {
@@ -703,16 +706,20 @@ mod tests {
     #[test]
     fn resume_session_start_hook_is_per_turn_not_start() {
         let fixture = concat!(
-            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart:startup","hookEvent":"SessionStart","content":["aaaa"]}}"#,
+            r#"{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup","hookEvent":"SessionStart","content":""}}"#,
             "\n",
-            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart:resume","hookEvent":"SessionStart","content":["bbbbbbbb"]}}"#,
+            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart","hookEvent":"SessionStart","content":["aaaa"]}}"#,
+            "\n",
+            r#"{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:resume","hookEvent":"SessionStart","content":""}}"#,
+            "\n",
+            r#"{"type":"attachment","attachment":{"type":"hook_additional_context","hookName":"SessionStart","hookEvent":"SessionStart","content":["bbbbbbbb"]}}"#,
             "\n",
         );
         let load = scan_reader(Cursor::new(fixture.as_bytes())).unwrap();
 
         assert_eq!(load.starts, 1);
-        assert_eq!(load.start["hook:SessionStart:startup"].bytes, 4);
-        assert_eq!(load.per_turn["SessionStart:resume"].bytes, 8);
+        assert_eq!(load.start["hook:SessionStart"].bytes, 4);
+        assert_eq!(load.per_turn["SessionStart"].bytes, 8);
     }
 
     #[test]
